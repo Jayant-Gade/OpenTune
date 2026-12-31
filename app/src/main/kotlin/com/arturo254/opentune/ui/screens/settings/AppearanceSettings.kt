@@ -89,7 +89,9 @@ import com.arturo254.opentune.constants.OpenTuneCanvasKey
 import com.arturo254.opentune.constants.ThumbnailCornerRadiusKey
 import com.arturo254.opentune.constants.CropThumbnailToSquareKey
 import com.arturo254.opentune.constants.DisableBlurKey
-import com.arturo254.opentune.constants.LiquidGlassNavBarKey
+import com.arturo254.opentune.constants.NavBarBackgroundStyle
+import com.arturo254.opentune.constants.NavBarBackgroundStyleKey
+import com.arturo254.opentune.constants.NavBarBlurEnabledKey
 import com.arturo254.opentune.constants.UseLyricsV2Key
 import com.arturo254.opentune.ui.component.DefaultDialog
 import com.arturo254.opentune.ui.component.EnumListPreference
@@ -238,9 +240,13 @@ fun AppearanceSettings(
         it != PlayerBackgroundStyle.BLUR || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     }
 
-    val (liquidGlassNavBar, onLiquidGlassNavBarChange) = rememberPreference(
-        LiquidGlassNavBarKey,
-        defaultValue = false
+    val (navBarBgStyle, onNavBarBgStyleChange) = rememberEnumPreference(
+        NavBarBackgroundStyleKey,
+        NavBarBackgroundStyle.OPAQUE
+    )
+    val (navBarBlurEnabled, onNavBarBlurEnabledChange) = rememberPreference(
+        NavBarBlurEnabledKey,
+        defaultValue = false,
     )
 
     val isSystemInDarkTheme = isSystemInDarkTheme()
@@ -826,6 +832,20 @@ fun AppearanceSettings(
 
 
         PreferenceEntry(
+            title = { Text(stringResource(R.string.classic_ui)) },
+            description = stringResource(R.string.classic_ui_desc),
+            icon = { Icon(painterResource(R.drawable.style), null) },
+            onClick = { navController.navigate("settings/appearance/classic_ui") }
+        )
+
+        PreferenceEntry(
+            title = { Text(stringResource(R.string.advanced_customization)) },
+            description = stringResource(R.string.advanced_customization_desc),
+            icon = { Icon(painterResource(R.drawable.tune), null) },
+            onClick = { navController.navigate("settings/appearance/advanced_customization") }
+        )
+
+        PreferenceEntry(
             title = { Text("Always On Display") },
             description = "Estilos, formas y opciones de personalización",
             icon = { Icon(painterResource(R.drawable.dark_mode), null) },
@@ -862,11 +882,27 @@ fun AppearanceSettings(
             onCheckedChange = onSlimNavChange
         )
 
-        SwitchPreference(
-            title = { Text(stringResource(R.string.liquid_glass_navbar)) },
+        EnumListPreference(
+            title = { Text(stringResource(R.string.nav_bar_bg_style)) },
             icon = { Icon(painterResource(R.drawable.blur_on), null) },
-            checked = liquidGlassNavBar,
-            onCheckedChange = onLiquidGlassNavBarChange,
+            selectedValue = navBarBgStyle,
+            onValueSelected = onNavBarBgStyleChange,
+            valueText = {
+                when (it) {
+                    NavBarBackgroundStyle.OPAQUE -> stringResource(R.string.nav_bar_bg_opaque)
+                    NavBarBackgroundStyle.TRANSLUCENT -> stringResource(R.string.nav_bar_bg_translucent)
+                    NavBarBackgroundStyle.LIQUID_GLASS -> stringResource(R.string.nav_bar_bg_liquid_glass)
+                    NavBarBackgroundStyle.TRANSPARENT -> stringResource(R.string.nav_bar_bg_transparent)
+                }
+            },
+        )
+
+        SwitchPreference(
+            title = { Text(stringResource(R.string.nav_bar_blur)) },
+            description = stringResource(R.string.nav_bar_blur_desc),
+            icon = { Icon(painterResource(R.drawable.blur_on), null) },
+            checked = navBarBlurEnabled,
+            onCheckedChange = onNavBarBlurEnabledChange,
         )
 
 

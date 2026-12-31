@@ -185,8 +185,8 @@ dependencies {
     implementation(libs.viewmodel.compose)
 
 
-    implementation("io.ktor:ktor-client-content-negotiation:3.0.3")
-    implementation("io.ktor:ktor-serialization-kotlinx-json:3.0.3")
+    implementation(libs.ktor.client.content.negotiation)
+    implementation(libs.ktor.serialization.json)
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
 
     implementation(libs.material3)
@@ -244,7 +244,7 @@ dependencies {
     testImplementation(libs.junit)
     // Ensure ProcessLifecycleOwner is available for the presence manager and CI unit tests
     implementation("com.github.therealbush:translator:1.1.1")
-    implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation(libs.lifecycle.process)
     implementation("androidx.compose.material3.adaptive:adaptive:1.2.0")
 }
 

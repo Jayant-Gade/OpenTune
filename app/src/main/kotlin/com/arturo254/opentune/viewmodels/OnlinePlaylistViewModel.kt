@@ -69,8 +69,48 @@ class OnlinePlaylistViewModel @Inject constructor(
     var continuation: String? = null
         private set
 
+    private data class CachedPlaylistData(
+        val playlist: PlaylistItem,
+        val songs: List<SongItem>,
+        val continuation: String?,
+        val timestampMs: Long,
+    )
+
+    companion object {
+        private const val CACHE_TTL_MS = 10 * 60 * 1000L // 10 minutes
+        private const val MAX_CACHE_ENTRIES = 30
+        private val playlistCache = object : LinkedHashMap<String, CachedPlaylistData>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedPlaylistData>?): Boolean {
+                return size > MAX_CACHE_ENTRIES
+            }
+        }
+        private val cacheLock = Any()
+
+        private fun getCached(id: String): CachedPlaylistData? = synchronized(cacheLock) {
+            val entry = playlistCache[id] ?: return null
+            if (System.currentTimeMillis() - entry.timestampMs > CACHE_TTL_MS) {
+                playlistCache.remove(id)
+                null
+            } else {
+                entry
+            }
+        }
+
+        private fun putCached(id: String, data: CachedPlaylistData) = synchronized(cacheLock) {
+            playlistCache[id] = data
+        }
+    }
+
     init {
-        load(initial = true)
+        val cached = getCached(playlistId)
+        if (cached != null) {
+            playlist.value = cached.playlist
+            playlistSongs.value = cached.songs
+            continuation = cached.continuation
+            _isLoading.value = false
+        } else {
+            load(initial = true)
+        }
     }
 
     fun refresh() {
@@ -87,8 +127,20 @@ class OnlinePlaylistViewModel @Inject constructor(
                     .onSuccess { playlistContinuationPage ->
                         val currentSongs = playlistSongs.value.toMutableList()
                         currentSongs.addAll(playlistContinuationPage.songs)
-                        playlistSongs.value = currentSongs.distinctBy { it.id }
+                        val distinctSongs = currentSongs.distinctBy { it.id }
+                        playlistSongs.value = distinctSongs
                         continuation = playlistContinuationPage.continuation
+                        playlist.value?.let { currentPlaylist ->
+                            putCached(
+                                playlistId,
+                                CachedPlaylistData(
+                                    playlist = currentPlaylist,
+                                    songs = distinctSongs,
+                                    continuation = playlistContinuationPage.continuation,
+                                    timestampMs = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
                         prefetchViewCounts(playlistContinuationPage.songs.map { song -> song.id })
                         _isLoadingMore.value = false
                     }.onFailure { throwable ->
@@ -121,12 +173,20 @@ class OnlinePlaylistViewModel @Inject constructor(
 
             YouTube
                 .playlist(playlistId)
-                .completed()
                 .onSuccess { playlistPage ->
+                    val distinctSongs = playlistPage.songs.distinctBy { it.id }
                     playlist.value = playlistPage.playlist
-                    playlistSongs.value = playlistPage.songs.distinctBy { it.id }
+                    playlistSongs.value = distinctSongs
                     continuation = playlistPage.songsContinuation
-                    prefetchViewCounts(playlistPage.songs.map { song -> song.id })
+                    putCached(
+                        playlistId,
+                        CachedPlaylistData(
+                            playlist = playlistPage.playlist,
+                            songs = distinctSongs,
+                            continuation = playlistPage.songsContinuation,
+                            timestampMs = System.currentTimeMillis(),
+                        ),
+                    )
                 }.onFailure { throwable ->
                     _error.value = throwable.message ?: "Failed to load playlist"
                     reportException(throwable)

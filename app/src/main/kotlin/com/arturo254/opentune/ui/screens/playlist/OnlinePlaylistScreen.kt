@@ -12,12 +12,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,7 +72,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -111,6 +117,15 @@ import com.arturo254.opentune.LocalPlayerConnection
 import com.arturo254.opentune.R
 import com.arturo254.opentune.constants.AppBarHeight
 import com.arturo254.opentune.constants.DisableBlurKey
+import com.arturo254.opentune.constants.PlaylistHeaderArtAlignFractionKey
+import com.arturo254.opentune.constants.PlaylistHeaderArtSizeDpKey
+import com.arturo254.opentune.constants.PlaylistHeaderArtTopOffsetDpKey
+import com.arturo254.opentune.constants.PlaylistHeroAnimationKey
+import com.arturo254.opentune.constants.PlaylistUiCustomLayoutEnabledKey
+import com.arturo254.opentune.constants.PlaylistUiCustomLayoutJsonKey
+import com.arturo254.opentune.ui.component.PlaylistCustomActionBar
+import com.arturo254.opentune.ui.component.PlaylistUiActionType
+import com.arturo254.opentune.ui.component.PlaylistUiLayoutCodec
 import com.arturo254.opentune.constants.HideExplicitKey
 import com.arturo254.opentune.db.entities.PlaylistEntity
 import com.arturo254.opentune.db.entities.PlaylistSongMap
@@ -135,7 +150,11 @@ import com.arturo254.opentune.ui.menu.YouTubeSongMenu
 import com.arturo254.opentune.ui.theme.PlayerColorExtractor
 import com.arturo254.opentune.ui.utils.ItemWrapper
 import com.arturo254.opentune.ui.utils.backToMain
+import com.arturo254.opentune.ui.utils.LocalIsRouteActive
 import com.arturo254.opentune.ui.utils.formatCompactCount
+import com.arturo254.opentune.ui.utils.playlistArtSharedElement
+import com.arturo254.opentune.ui.utils.playlistHeroLateFade
+import com.arturo254.opentune.ui.utils.playlistTitleSharedElement
 import com.arturo254.opentune.utils.rememberPreference
 import com.arturo254.opentune.viewmodels.OnlinePlaylistViewModel
 
@@ -166,6 +185,16 @@ fun OnlinePlaylistScreen(
     var selection by remember { mutableStateOf(false) }
     val hideExplicit by rememberPreference(key = HideExplicitKey, defaultValue = false)
     val (disableBlur) = rememberPreference(DisableBlurKey, false)
+    val isRouteActive = LocalIsRouteActive.current
+    val (customLayoutEnabled) = rememberPreference(PlaylistUiCustomLayoutEnabledKey, false)
+    val (customLayoutJson) = rememberPreference(PlaylistUiCustomLayoutJsonKey, "")
+    val (headerArtSizeDp) = rememberPreference(PlaylistHeaderArtSizeDpKey, 280f)
+    val (headerArtAlignFraction) = rememberPreference(PlaylistHeaderArtAlignFractionKey, 0.5f)
+    val (headerArtTopOffsetDp) = rememberPreference(PlaylistHeaderArtTopOffsetDpKey, 8f)
+    val (playlistHeroAnimation) = rememberPreference(PlaylistHeroAnimationKey, true)
+    val customLayoutElements = remember(customLayoutJson) {
+        PlaylistUiLayoutCodec.decode(customLayoutJson)
+    }
 
     // System bars padding
     val systemBarsTopPadding = WindowInsets.systemBars.asPaddingValues().calculateTopPadding()
@@ -214,6 +243,25 @@ fun OnlinePlaylistScreen(
             .toMutableStateList()
 
     val showTopBarTitle by remember { derivedStateOf { lazyListState.firstVisibleItemIndex > 0 } }
+
+    LaunchedEffect(isLoading, playlist != null) {
+        if (!isLoading && playlist != null) {
+            lazyListState.scrollToItem(0)
+        }
+    }
+
+    var headerArtExpanded by remember(playlist?.id) { mutableStateOf(false) }
+    LaunchedEffect(isLoading, playlist != null) {
+        if (!isLoading && playlist != null) headerArtExpanded = true
+    }
+    val headerArtScale by animateFloatAsState(
+        targetValue = if (headerArtExpanded) 1f else 0.72f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "onlinePlaylistHeaderArtScale",
+    )
 
     // Gradient colors state for playlist cover
     var gradientColors by remember { mutableStateOf<List<Color>>(emptyList()) }
@@ -299,13 +347,20 @@ fun OnlinePlaylistScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(surfaceColor)
             .pullToRefresh(
                 state = pullRefreshState,
                 isRefreshing = isRefreshing,
                 onRefresh = viewModel::refresh
             ),
     ) {
+        // Surface backdrop fades in late so hero art launches cleanly over Library
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(-2f)
+                .playlistHeroLateFade()
+                .background(surfaceColor),
+        )
         // Mesh gradient background layer
         if (!disableBlur && gradientColors.isNotEmpty() && gradientAlpha > 0f) {
             Box(
@@ -314,6 +369,7 @@ fun OnlinePlaylistScreen(
                         .fillMaxSize(0.55f)
                         .align(Alignment.TopCenter)
                         .zIndex(-1f)
+                        .playlistHeroLateFade()
                         .drawBehind {
                             val width = size.width
                             val height = size.height
@@ -459,6 +515,7 @@ fun OnlinePlaylistScreen(
             state = lazyListState,
             contentPadding =
                 LocalPlayerAwareWindowInsets.current.union(WindowInsets.ime).asPaddingValues(),
+            modifier = Modifier.playlistHeroLateFade(),
         ) {
             playlist.let { playlist ->
                 if (isLoading) {
@@ -550,18 +607,39 @@ fun OnlinePlaylistScreen(
                             Column(
                                 modifier =
                                     Modifier.fillMaxWidth()
-                                        .padding(top = systemBarsTopPadding + AppBarHeight)
+                                        .padding(top = AppBarHeight)
                                         .animateItem(),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                // Playlist Thumbnail - Large centered with shadow
-                                Box(modifier = Modifier.padding(top = 8.dp, bottom = 20.dp)) {
+                                // Playlist Thumbnail - Expanded hero artwork with spring scale-in
+                                val artAlign = androidx.compose.ui.BiasAlignment(
+                                    horizontalBias = ((headerArtAlignFraction * 2f) - 1f).coerceIn(-1f, 1f),
+                                    verticalBias = 0f,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = 24.dp,
+                                            end = 24.dp,
+                                            top = if (customLayoutEnabled) headerArtTopOffsetDp.dp else 8.dp,
+                                            bottom = 20.dp,
+                                        )
+                                        .scale(if (playlistHeroAnimation) 1f else headerArtScale),
+                                    contentAlignment = if (customLayoutEnabled) artAlign else Alignment.Center,
+                                ) {
+                                    val artSizeModifier = if (customLayoutEnabled) {
+                                        Modifier.size(headerArtSizeDp.dp)
+                                    } else {
+                                        Modifier.fillMaxWidth().aspectRatio(1f)
+                                    }
                                     Surface(
                                         modifier =
-                                            Modifier.size(240.dp)
+                                            artSizeModifier
+                                                .playlistArtSharedElement(playlist.id, cornerRadiusDp = 20f)
                                                 .shadow(
                                                     elevation = 24.dp,
-                                                    shape = RoundedCornerShape(16.dp),
+                                                    shape = RoundedCornerShape(20.dp),
                                                     spotColor =
                                                         gradientColors
                                                             .getOrNull(0)
@@ -569,7 +647,7 @@ fun OnlinePlaylistScreen(
                                                             ?: MaterialTheme.colorScheme.primary
                                                                 .copy(alpha = 0.3f)
                                                 ),
-                                        shape = RoundedCornerShape(16.dp)
+                                        shape = RoundedCornerShape(20.dp)
                                     ) {
                                         AsyncImage(
                                             model = playlist.thumbnail,
@@ -588,7 +666,9 @@ fun OnlinePlaylistScreen(
                                     textAlign = TextAlign.Center,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 32.dp)
+                                    modifier = Modifier
+                                        .padding(horizontal = 32.dp)
+                                        .playlistTitleSharedElement(playlist.id)
                                 )
 
                                 // Author (Clickable)
@@ -646,7 +726,88 @@ fun OnlinePlaylistScreen(
                                 Spacer(modifier = Modifier.height(24.dp))
 
                                 // Action Buttons Row
-                                Row(
+                                if (customLayoutEnabled) {
+                                    PlaylistCustomActionBar(
+                                        elements = customLayoutElements,
+                                        liked = dbPlaylist?.playlist?.bookmarkedAt != null,
+                                        onAction = { action ->
+                                            when (action) {
+                                                PlaylistUiActionType.PLAY -> {
+                                                    playlist.playEndpoint?.let {
+                                                        playerConnection.playQueue(YouTubeQueue(it))
+                                                    }
+                                                }
+                                                PlaylistUiActionType.SHUFFLE -> {
+                                                    playlist.shuffleEndpoint?.let {
+                                                        playerConnection.playQueue(YouTubeQueue(it))
+                                                    }
+                                                }
+                                                PlaylistUiActionType.RADIO -> {
+                                                    playlist.radioEndpoint?.let {
+                                                        playerConnection.playQueue(YouTubeQueue(it))
+                                                    }
+                                                }
+                                                PlaylistUiActionType.ADD_TO_QUEUE -> {
+                                                    playerConnection.addToQueue(
+                                                        items = songs.map { it.toMediaItem() },
+                                                    )
+                                                }
+                                                PlaylistUiActionType.LIKE -> {
+                                                    if (playlist.id != "LM") {
+                                                        if (dbPlaylist?.playlist == null) {
+                                                            database.transaction {
+                                                                val playlistEntity = PlaylistEntity(
+                                                                    name = playlist.title,
+                                                                    browseId = playlist.id,
+                                                                    thumbnailUrl = playlist.thumbnail,
+                                                                    isEditable = playlist.isEditable,
+                                                                    playEndpointParams = playlist.playEndpoint?.params,
+                                                                    shuffleEndpointParams = playlist.shuffleEndpoint?.params,
+                                                                    radioEndpointParams = playlist.radioEndpoint?.params
+                                                                ).toggleLike()
+                                                                insert(playlistEntity)
+                                                                songs.map(SongItem::toMediaMetadata)
+                                                                    .onEach(::insert)
+                                                                    .mapIndexed { index, song ->
+                                                                        PlaylistSongMap(
+                                                                            songId = song.id,
+                                                                            playlistId = playlistEntity.id,
+                                                                            position = index
+                                                                        )
+                                                                    }
+                                                                    .forEach(::insert)
+                                                            }
+                                                        } else {
+                                                            database.transaction {
+                                                                val currentPlaylist = dbPlaylist!!.playlist
+                                                                update(currentPlaylist, playlist)
+                                                                update(currentPlaylist.toggleLike())
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                PlaylistUiActionType.SEARCH -> isSearching = true
+                                                PlaylistUiActionType.MORE -> {
+                                                    menuState.show {
+                                                        YouTubePlaylistMenu(
+                                                            playlist = playlist,
+                                                            songs = songs,
+                                                            coroutineScope = coroutineScope,
+                                                            onDismiss = menuState::dismiss,
+                                                            selectAction = { selection = true },
+                                                            canSelect = true,
+                                                            snackbarHostState = snackbarHostState,
+                                                        )
+                                                    }
+                                                }
+                                                PlaylistUiActionType.DOWNLOAD,
+                                                PlaylistUiActionType.EDIT,
+                                                PlaylistUiActionType.SYNC,
+                                                PlaylistUiActionType.SPACER -> Unit
+                                            }
+                                        },
+                                    )
+                                } else Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                                     horizontalArrangement =
                                         Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
@@ -887,7 +1048,7 @@ fun OnlinePlaylistScreen(
                             },
                             modifier =
                                 Modifier.combinedClickable(
-                                        enabled = !hideExplicit || !song.item.second.explicit,
+                                        enabled = isRouteActive && (!hideExplicit || !song.item.second.explicit),
                                         onClick = {
                                             if (!selection) {
                                                 if (song.item.second.id == mediaMetadata?.id) {
@@ -1024,6 +1185,7 @@ fun OnlinePlaylistScreen(
 
         TopAppBar(
             colors = topAppBarColors,
+            modifier = Modifier.zIndex(10f).playlistHeroLateFade(),
             title = {
                 if (selection) {
                     val count = wrappedSongs.count { it.isSelected }

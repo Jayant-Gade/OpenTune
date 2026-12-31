@@ -94,7 +94,12 @@ import com.arturo254.opentune.LocalDownloadUtil
 import com.arturo254.opentune.LocalPlayerConnection
 import com.arturo254.opentune.R
 import com.arturo254.opentune.constants.CropThumbnailToSquareKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.arturo254.opentune.constants.DisableBlurKey
+import com.arturo254.opentune.constants.PlaylistCardBackgroundDisabledIdsKey
+import com.arturo254.opentune.constants.PlaylistCardBackgroundEnabledKey
+import com.arturo254.opentune.constants.PlaylistHeaderArtSingleKey
+import com.arturo254.opentune.constants.PlaylistHeroFromCardBgKey
 import com.arturo254.opentune.constants.GridThumbnailCornerRadius
 import com.arturo254.opentune.constants.GridThumbnailHeight
 import com.arturo254.opentune.constants.ListItemHeight
@@ -116,6 +121,8 @@ import com.arturo254.opentune.models.MediaMetadata
 import com.arturo254.opentune.playback.queues.LocalAlbumRadio
 import com.arturo254.opentune.ui.utils.resize
 import com.arturo254.opentune.utils.joinByBullet
+import com.arturo254.opentune.ui.utils.playlistArtSharedElement
+import com.arturo254.opentune.ui.utils.playlistTitleSharedElement
 import com.arturo254.opentune.utils.makeTimeString
 import com.arturo254.opentune.utils.rememberPreference
 import com.arturo254.opentune.utils.reportException
@@ -136,7 +143,8 @@ inline fun ListItem(
     noinline subtitle: (@Composable RowScope.() -> Unit)? = null,
     thumbnailContent: @Composable () -> Unit,
     trailingContent: @Composable RowScope.() -> Unit = {},
-    isActive: Boolean = false
+    isActive: Boolean = false,
+    titleModifier: Modifier = Modifier,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -151,7 +159,8 @@ inline fun ListItem(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = titleModifier,
             )
             if (subtitle != null) Row(verticalAlignment = Alignment.CenterVertically) { subtitle() }
         }
@@ -167,11 +176,13 @@ fun ListItem(
     badges: @Composable RowScope.() -> Unit = {},
     thumbnailContent: @Composable () -> Unit,
     trailingContent: @Composable RowScope.() -> Unit = {},
-    isActive: Boolean = false
+    isActive: Boolean = false,
+    titleModifier: Modifier = Modifier,
 ) = ListItem(
     title = title,
     modifier = modifier,
     isActive = isActive,
+    titleModifier = titleModifier,
     subtitle = {
         badges()
         if (!subtitle.isNullOrEmpty()) {
@@ -903,10 +914,18 @@ fun PlaylistListItem(
     playlist: Playlist,
     modifier: Modifier = Modifier,
     autoPlaylist: Boolean = false,
+    heroInstanceId: String? = null,
     badges: @Composable RowScope.() -> Unit = {},
     trailingContent: @Composable RowScope.() -> Unit = {}
 ) = ListItem(
     title = playlist.playlist.name,
+    titleModifier = Modifier.playlistTitleSharedElement(
+        if (!playlist.playlist.isEditable && playlist.songCount == 0 && playlist.playlist.remoteSongCount != 0) {
+            playlist.playlist.browseId ?: playlist.id
+        } else {
+            playlist.id
+        }
+    ),
     subtitle = if (autoPlaylist) {
         ""
     } else {
@@ -926,25 +945,58 @@ fun PlaylistListItem(
     },
     badges = badges,
     thumbnailContent = {
-        PlaylistThumbnail(
-            thumbnails = playlist.thumbnails,
-            size = ListThumbnailSize,
-            placeHolder = {
-                val painter = when (playlist.playlist.name) {
-                    stringResource(R.string.liked) -> R.drawable.favorite_border
-                    stringResource(R.string.offline) -> R.drawable.offline
-                    stringResource(R.string.cached_playlist) -> R.drawable.cached
-                    else -> if (autoPlaylist) R.drawable.trending_up else R.drawable.queue_music
-                }
-                Icon(
-                    painter = painterResource(painter),
-                    contentDescription = null,
-                    tint = LocalContentColor.current.copy(alpha = 0.8f),
-                    modifier = Modifier.size(ListThumbnailSize / 2)
-                )
-            },
-            shape = RoundedCornerShape(ThumbnailCornerRadius)
-        )
+        val sharedKey = if (
+            !playlist.playlist.isEditable &&
+            playlist.songCount == 0 &&
+            playlist.playlist.remoteSongCount != 0
+        ) {
+            playlist.playlist.browseId ?: playlist.id
+        } else {
+            playlist.id
+        }
+        val coverOverrideKey = remember(playlist.id) { stringPreferencesKey("playlist_cover_override_${playlist.id}") }
+        val (coverOverrideUrl) = rememberPreference(coverOverrideKey, "")
+        val coverSeqKey = remember(playlist.id) { stringPreferencesKey("playlist_cover_seq_${playlist.id}") }
+        val (coverSeqRaw) = rememberPreference(coverSeqKey, "")
+        val artModeKey = remember(playlist.id) { stringPreferencesKey("playlist_art_mode_${playlist.id}") }
+        val (artModeRaw) = rememberPreference(artModeKey, "")
+        val (globalHeaderArtSingle) = rememberPreference(PlaylistHeaderArtSingleKey, false)
+        val effectiveSingle = when (artModeRaw) {
+            "1x1" -> true
+            "2x2" -> false
+            else -> globalHeaderArtSingle
+        }
+        val effectiveThumbnails = remember(coverOverrideUrl, coverSeqRaw, effectiveSingle, playlist.thumbnails) {
+            val seq = coverSeqRaw.split("|").filter { it.isNotBlank() }
+            when {
+                coverOverrideUrl.isNotBlank() -> listOf(coverOverrideUrl)
+                effectiveSingle -> seq.ifEmpty { playlist.thumbnails }.take(1)
+                seq.isNotEmpty() -> seq
+                else -> playlist.thumbnails
+            }
+        }
+        val sourceInstanceId = heroInstanceId ?: androidx.compose.runtime.saveable.rememberSaveable(playlist.id) { java.util.UUID.randomUUID().toString() }
+        Box(modifier = Modifier.playlistArtSharedElement(sharedKey, sourceInstanceId)) {
+            PlaylistThumbnail(
+                thumbnails = effectiveThumbnails,
+                size = ListThumbnailSize,
+                placeHolder = {
+                    val painter = when (playlist.playlist.name) {
+                        stringResource(R.string.liked) -> R.drawable.favorite_border
+                        stringResource(R.string.offline) -> R.drawable.offline
+                        stringResource(R.string.cached_playlist) -> R.drawable.cached
+                        else -> if (autoPlaylist) R.drawable.trending_up else R.drawable.queue_music
+                    }
+                    Icon(
+                        painter = painterResource(painter),
+                        contentDescription = null,
+                        tint = LocalContentColor.current.copy(alpha = 0.8f),
+                        modifier = Modifier.size(ListThumbnailSize / 2)
+                    )
+                },
+                shape = RoundedCornerShape(ThumbnailCornerRadius),
+            )
+        }
     },
     trailingContent = trailingContent,
     modifier = modifier
@@ -960,25 +1012,65 @@ fun OverlayPlaylistListItem(
     onClick: (() -> Unit)? = null,
 ) {
     var showPreview by remember { mutableStateOf(false) }
-    val backgroundUrl = playlist.thumbnails.getOrNull(0)
+    val coverOverrideKey = remember(playlist.id) { stringPreferencesKey("playlist_cover_override_${playlist.id}") }
+    val (coverOverrideUrl) = rememberPreference(coverOverrideKey, "")
+    val coverSeqKey = remember(playlist.id) { stringPreferencesKey("playlist_cover_seq_${playlist.id}") }
+    val (coverSeqRaw) = rememberPreference(coverSeqKey, "")
+    val artModeKey = remember(playlist.id) { stringPreferencesKey("playlist_art_mode_${playlist.id}") }
+    val (artModeRaw) = rememberPreference(artModeKey, "")
+    val (globalHeaderArtSingle) = rememberPreference(PlaylistHeaderArtSingleKey, false)
+    val effectiveSingle = when (artModeRaw) {
+        "1x1" -> true
+        "2x2" -> false
+        else -> globalHeaderArtSingle
+    }
+    val effectiveThumbnails = remember(coverOverrideUrl, coverSeqRaw, effectiveSingle, playlist.thumbnails) {
+        val seq = coverSeqRaw.split("|").filter { it.isNotBlank() }
+        when {
+            coverOverrideUrl.isNotBlank() -> listOf(coverOverrideUrl)
+            effectiveSingle -> seq.ifEmpty { playlist.thumbnails }.take(1)
+            seq.isNotEmpty() -> seq
+            else -> playlist.thumbnails
+        }
+    }
+    val backgroundUrl = effectiveThumbnails.getOrNull(0)
     val (disableBlur) = rememberPreference(DisableBlurKey, false)
+    val (globalCardBgEnabled) = rememberPreference(PlaylistCardBackgroundEnabledKey, true)
+    val (disabledBgIds) = rememberPreference(PlaylistCardBackgroundDisabledIdsKey, emptySet())
+    val (heroFromCardBg) = rememberPreference(PlaylistHeroFromCardBgKey, false)
+    val showCardBackground = globalCardBgEnabled && (playlist.id !in disabledBgIds) && !backgroundUrl.isNullOrBlank()
+    val useBgAsHero = heroFromCardBg && showCardBackground
+    val sharedKey = if (
+        !playlist.playlist.isEditable &&
+        playlist.songCount == 0 &&
+        playlist.playlist.remoteSongCount != 0
+    ) {
+        playlist.playlist.browseId ?: playlist.id
+    } else {
+        playlist.id
+    }
 
+    val sourceInstanceId = androidx.compose.runtime.saveable.rememberSaveable(playlist.id) { java.util.UUID.randomUUID().toString() }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onClick?.invoke() }
+            .clickable {
+                com.arturo254.opentune.ui.utils.PlaylistHeroTransitionState.begin(sharedKey, sourceInstanceId)
+                onClick?.invoke()
+            }
     ) {
         Box(modifier = Modifier.height(120.dp)) {
-            if (!backgroundUrl.isNullOrBlank()) {
+            if (showCardBackground) {
                 AsyncImage(
                     model = backgroundUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().let {
-                        if (disableBlur) it else it.blur(8.dp)
-                    }
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .let { if (useBgAsHero) it.playlistArtSharedElement(sharedKey, sourceInstanceId) else it }
+                        .let { if (disableBlur) it else it.blur(8.dp) }
                 )
                 Box(modifier = Modifier
                     .fillMaxSize()
@@ -1002,25 +1094,33 @@ fun OverlayPlaylistListItem(
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PlaylistThumbnail(
-                    thumbnails = playlist.thumbnails,
-                    size = 72.dp,
-                    placeHolder = {
-                        val painter = when (playlist.playlist.name) {
-                            stringResource(R.string.liked) -> R.drawable.favorite_border
-                            stringResource(R.string.offline) -> R.drawable.offline
-                            stringResource(R.string.cached_playlist) -> R.drawable.cached
-                            else -> if (autoPlaylist) R.drawable.trending_up else R.drawable.queue_music
-                        }
-                        Icon(
-                            painter = painterResource(painter),
-                            contentDescription = null,
-                            tint = LocalContentColor.current.copy(alpha = 0.9f),
-                            modifier = Modifier.size(36.dp)
-                        )
-                    },
-                    shape = RoundedCornerShape(8.dp)
-                )
+                Box(
+                    modifier = if (!useBgAsHero) {
+                        Modifier.playlistArtSharedElement(sharedKey, sourceInstanceId)
+                    } else {
+                        Modifier
+                    }
+                ) {
+                    PlaylistThumbnail(
+                        thumbnails = effectiveThumbnails,
+                        size = 72.dp,
+                        placeHolder = {
+                            val painter = when (playlist.playlist.name) {
+                                stringResource(R.string.liked) -> R.drawable.favorite_border
+                                stringResource(R.string.offline) -> R.drawable.offline
+                                stringResource(R.string.cached_playlist) -> R.drawable.cached
+                                else -> if (autoPlaylist) R.drawable.trending_up else R.drawable.queue_music
+                            }
+                            Icon(
+                                painter = painterResource(painter),
+                                contentDescription = null,
+                                tint = LocalContentColor.current.copy(alpha = 0.9f),
+                                modifier = Modifier.size(36.dp)
+                            )
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                    )
+                }
 
                 Spacer(Modifier.width(12.dp))
 
@@ -1030,7 +1130,8 @@ fun OverlayPlaylistListItem(
                         color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.playlistTitleSharedElement(sharedKey),
                     )
                     Spacer(Modifier.height(4.dp))
                     val subtitle = if (autoPlaylist) "" else {
@@ -1074,6 +1175,7 @@ fun PlaylistGridItem(
     playlist: Playlist,
     modifier: Modifier = Modifier,
     autoPlaylist: Boolean = false,
+    heroInstanceId: String? = null,
     badges: @Composable RowScope.() -> Unit = {},
     fillMaxWidth: Boolean = false,
 ) = GridItem(
@@ -1116,30 +1218,63 @@ fun PlaylistGridItem(
     badges = badges,
     thumbnailContent = {
         val width = maxWidth
-        PlaylistThumbnail(
-            thumbnails = playlist.thumbnails,
-            size = width,
-            placeHolder = {
-                val painter = when (playlist.playlist.name) {
-                    stringResource(R.string.liked) -> R.drawable.favorite_border
-                    stringResource(R.string.offline) -> R.drawable.offline
-                    stringResource(R.string.cached_playlist) -> R.drawable.cached
-                    else -> if (autoPlaylist) R.drawable.trending_up else R.drawable.queue_music
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Icon(
-                        painter = painterResource(painter),
-                        contentDescription = null,
-                        tint = LocalContentColor.current.copy(alpha = 0.8f),
-                        modifier = Modifier.size(width / 2)
-                    )
-                }
-            },
-            shape = RoundedCornerShape(GridThumbnailCornerRadius)
-        )
+        val sharedKey = if (
+            !playlist.playlist.isEditable &&
+            playlist.songCount == 0 &&
+            playlist.playlist.remoteSongCount != 0
+        ) {
+            playlist.playlist.browseId ?: playlist.id
+        } else {
+            playlist.id
+        }
+        val coverOverrideKey = remember(playlist.id) { stringPreferencesKey("playlist_cover_override_${playlist.id}") }
+        val (coverOverrideUrl) = rememberPreference(coverOverrideKey, "")
+        val coverSeqKey = remember(playlist.id) { stringPreferencesKey("playlist_cover_seq_${playlist.id}") }
+        val (coverSeqRaw) = rememberPreference(coverSeqKey, "")
+        val artModeKey = remember(playlist.id) { stringPreferencesKey("playlist_art_mode_${playlist.id}") }
+        val (artModeRaw) = rememberPreference(artModeKey, "")
+        val (globalHeaderArtSingle) = rememberPreference(PlaylistHeaderArtSingleKey, false)
+        val effectiveSingle = when (artModeRaw) {
+            "1x1" -> true
+            "2x2" -> false
+            else -> globalHeaderArtSingle
+        }
+        val effectiveThumbnails = remember(coverOverrideUrl, coverSeqRaw, effectiveSingle, playlist.thumbnails) {
+            val seq = coverSeqRaw.split("|").filter { it.isNotBlank() }
+            when {
+                coverOverrideUrl.isNotBlank() -> listOf(coverOverrideUrl)
+                effectiveSingle -> seq.ifEmpty { playlist.thumbnails }.take(1)
+                seq.isNotEmpty() -> seq
+                else -> playlist.thumbnails
+            }
+        }
+        val sourceInstanceId = heroInstanceId ?: androidx.compose.runtime.saveable.rememberSaveable(playlist.id) { java.util.UUID.randomUUID().toString() }
+        Box(modifier = Modifier.playlistArtSharedElement(sharedKey, sourceInstanceId)) {
+            PlaylistThumbnail(
+                thumbnails = effectiveThumbnails,
+                size = width,
+                placeHolder = {
+                    val painter = when (playlist.playlist.name) {
+                        stringResource(R.string.liked) -> R.drawable.favorite_border
+                        stringResource(R.string.offline) -> R.drawable.offline
+                        stringResource(R.string.cached_playlist) -> R.drawable.cached
+                        else -> if (autoPlaylist) R.drawable.trending_up else R.drawable.queue_music
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Icon(
+                            painter = painterResource(painter),
+                            contentDescription = null,
+                            tint = LocalContentColor.current.copy(alpha = 0.8f),
+                            modifier = Modifier.size(width / 2)
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(GridThumbnailCornerRadius)
+            )
+        }
     },
     fillMaxWidth = fillMaxWidth,
     modifier = modifier

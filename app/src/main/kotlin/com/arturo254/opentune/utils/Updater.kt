@@ -68,7 +68,7 @@ data class UpdateInfo(
 )
 
 private const val APK_ASSET_NAME = "app-universal-release.apk"
-private const val NIGHTLY_JSON_URL = "https://pub-2218e6bbd5b948e1b5d882cf4d92086d.r2.dev/update.json"
+private const val NIGHTLY_JSON_URL = ""
 
 private data class ReleasesNetworkResult(
     val status: HttpStatusCode,
@@ -239,31 +239,7 @@ object Updater {
         perPage: Int,
         cachedEtag: String?,
     ): ReleasesNetworkResult {
-        val response: HttpResponse =
-            client.get("https://api.github.com/repos/Arturo254/OpenTune/releases?per_page=$perPage") {
-                headers {
-                    append("Accept", "application/vnd.github+json")
-                    append("User-Agent", "OpenTune")
-                    if (!cachedEtag.isNullOrBlank()) {
-                        append("If-None-Match", cachedEtag)
-                    }
-                }
-            }
-        val etag = response.headers["ETag"]
-        return when (response.status) {
-            HttpStatusCode.NotModified ->
-                ReleasesNetworkResult(
-                    status = response.status,
-                    body = null,
-                    etag = cachedEtag ?: etag,
-                )
-            else ->
-                ReleasesNetworkResult(
-                    status = response.status,
-                    body = response.bodyAsText(),
-                    etag = etag,
-                )
-        }
+        throw IllegalStateException("Update checks are disabled")
     }
 
     // ─── Canal helpers ─────────────────────────────────────────────────────────
@@ -273,31 +249,8 @@ object Updater {
         return runCatching { UpdateChannel.valueOf(channelName) }.getOrDefault(UpdateChannel.STABLE)
     }
 
-    private suspend fun fetchNightlyJson(): Result<NightlyInfo> = runCatching {
-        val response = client.get(NIGHTLY_JSON_URL) {
-            headers {
-                append("Accept", "application/json")
-                append("User-Agent", "OpenTune")
-            }
-        }.bodyAsText()
-        val json = JSONObject(response)
-
-        // El JSON está en /nightly/update.json pero el APK debe servirse sin /nightly/
-        val rawApkUrl = json.optString("apkUrl", "")
-        val fixedApkUrl = rawApkUrl.replace(
-            "https://pub-2218e6bbd5b948e1b5d882cf4d92086d.r2.dev/",
-            "https://pub-2218e6bbd5b948e1b5d882cf4d92086d.r2.dev/"
-        )
-
-        NightlyInfo(
-            versionName = json.optString("versionName", "unknown"),
-            apkUrl = fixedApkUrl.ifEmpty {
-                "https://pub-2218e6bbd5b948e1b5d882cf4d92086d.r2.dev/app-universal-release.apk"
-            },
-            changelog = json.optString("changelog", "").takeIf { it.isNotEmpty() },
-            publishedAt = json.optString("publishedAt", "")
-        )
-    }
+    private suspend fun fetchNightlyJson(): Result<NightlyInfo> =
+        Result.failure(IllegalStateException("Update checks are disabled"))
 
     // ─── Funciones públicas (compatibilidad obligatoria) ───────────────────────
 
@@ -310,24 +263,11 @@ object Updater {
             ?: emptyList()
     }
 
-    suspend fun getLatestVersionName(): Result<String> = runCatching {
-        when (getCurrentUpdateChannel()) {
-            UpdateChannel.STABLE -> {
-                val latest = getLatestReleaseInfo().getOrThrow()
-                preferredReleaseVersionNameOrNull(latest) ?: latest.name.ifBlank { latest.tagName }
-            }
-            UpdateChannel.NIGHTLY -> {
-                fetchNightlyJson().getOrThrow().versionName
-            }
-        }
-    }
+    suspend fun getLatestVersionName(): Result<String> =
+        Result.success(BuildConfig.VERSION_NAME)
 
-    suspend fun getLatestReleaseNotes(): Result<String?> = runCatching {
-        when (getCurrentUpdateChannel()) {
-            UpdateChannel.STABLE -> getLatestReleaseInfo().getOrThrow().body
-            UpdateChannel.NIGHTLY -> fetchNightlyJson().getOrThrow().changelog
-        }
-    }
+    suspend fun getLatestReleaseNotes(): Result<String?> =
+        Result.success(null)
 
     suspend fun getLatestReleaseInfo(): Result<ReleaseInfo> = runCatching {
         when (getCurrentUpdateChannel()) {
@@ -364,12 +304,7 @@ object Updater {
      *   reciente instalada.
      */
     suspend fun checkForUpdate(currentVersionName: String): Result<UpdateInfo?> =
-        runCatching {
-            when (getCurrentUpdateChannel()) {
-                UpdateChannel.STABLE -> checkForUpdateStable(currentVersionName)
-                UpdateChannel.NIGHTLY -> checkForUpdateNightly(currentVersionName)
-            }
-        }
+        Result.success(null)
 
     private suspend fun checkForUpdateStable(currentVersionName: String): UpdateInfo? {
         val latest = getLatestReleaseInfo().getOrThrow()
@@ -413,160 +348,17 @@ object Updater {
      * de `app-universal-release.apk`. Si la llamada falla o el asset no está listado,
      * usa la URL canónica de GitHub como fallback.
      */
-    private suspend fun resolveApkDownloadUrl(tagName: String): String {
-        val fallback =
-            "https://github.com/Arturo254/OpenTune/releases/download/$tagName/$APK_ASSET_NAME"
-
-        return runCatching {
-            val response = client.get(
-                "https://api.github.com/repos/Arturo254/OpenTune/releases/tags/$tagName"
-            ) {
-                headers {
-                    append("Accept", "application/vnd.github+json")
-                    append("User-Agent", "OpenTune")
-                }
-            }.bodyAsText()
-
-            val assets = JSONObject(response).optJSONArray("assets") ?: return@runCatching fallback
-
-            for (i in 0 until assets.length()) {
-                val asset = assets.getJSONObject(i)
-                if (asset.optString("name").equals(APK_ASSET_NAME, ignoreCase = true)) {
-                    return@runCatching asset.optString("browser_download_url", fallback)
-                }
-            }
-            fallback
-        }.getOrDefault(fallback)
-    }
+    private suspend fun resolveApkDownloadUrl(tagName: String): String = ""
 
     // ─────────────────────────────────────────────────────────────────────────
 
     suspend fun getCommitHistory(count: Int = 20, branch: String = "master"): Result<List<GitCommit>> =
-        runCatching {
-            val response =
-                client.get("https://api.github.com/repos/Arturo254/OpenTune/commits?sha=$branch&per_page=$count") {
-                    headers {
-                        append("Accept", "application/vnd.github+json")
-                        append("User-Agent", "OpenTune")
-                    }
-                }.bodyAsText()
-            val jsonArray = JSONArray(response)
-            val commits = mutableListOf<GitCommit>()
-            for (i in 0 until jsonArray.length()) {
-                val commitObj = jsonArray.getJSONObject(i)
-                val commit = commitObj.getJSONObject("commit")
-                val authorObj = commit.optJSONObject("author")
-                commits.add(
-                    GitCommit(
-                        sha = commitObj.optString("sha", "").take(7),
-                        message = commit.optString("message", "").lines().firstOrNull() ?: "",
-                        author = authorObj?.optString("name", "Unknown") ?: "Unknown",
-                        date = authorObj?.optString("date", "") ?: "",
-                        url = commitObj.optString("html_url", "")
-                    )
-                )
-            }
-            commits
-        }
+        Result.success(emptyList())
 
-    fun getLatestDownloadUrl(): String {
-        val channel = runBlocking {
-            kotlin.runCatching { getCurrentUpdateChannel() }.getOrDefault(UpdateChannel.STABLE)
-        }
-        return when (channel) {
-            UpdateChannel.STABLE -> {
-                "https://github.com/Arturo254/OpenTune/releases/latest/download/$APK_ASSET_NAME"
-            }
-            UpdateChannel.NIGHTLY -> {
-                cachedNightlyInfo?.apkUrl
-                    ?: "https://pub-2218e6bbd5b948e1b5d882cf4d92086d.r2.dev/app-universal-release.apk"
-            }
-        }
-    }
+    fun getLatestDownloadUrl(): String = ""
 
     suspend fun getAllReleases(
         perPage: Int = 30,
         forceRefresh: Boolean = false,
-    ): Result<List<ReleaseInfo>> =
-        runCatching {
-            if (getCurrentUpdateChannel() == UpdateChannel.NIGHTLY) {
-                return@runCatching emptyList()
-            }
-
-            val now = System.currentTimeMillis()
-            val cachedJson = App.instance.dataStore.getAsync(GitHubReleasesJsonKey)
-            val cachedEtag = App.instance.dataStore.getAsync(GitHubReleasesEtagKey)
-            val lastCheckedAt = App.instance.dataStore.getAsync(GitHubReleasesLastCheckedAtKey, 0L)
-            val cachedFingerprint = App.instance.dataStore.getAsync(GitHubReleasesFingerprintKey)
-
-            val cachedReleases =
-                cachedJson
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { runCatching { parseReleasesJson(it) }.getOrNull() }
-
-            val shouldCheckNetwork =
-                forceRefresh || cachedJson.isNullOrBlank() || (now - lastCheckedAt) >= ReleaseCacheCheckIntervalMs
-
-            if (!shouldCheckNetwork) {
-                lastCheckTime = now
-                return@runCatching cachedReleases ?: emptyList()
-            }
-
-            val networkResult = runCatching {
-                fetchReleasesNetwork(perPage = perPage, cachedEtag = cachedEtag)
-            }.getOrNull()
-
-            if (networkResult == null) {
-                val fallback = cachedReleases
-                if (fallback != null) {
-                    lastCheckTime = now
-                    return@runCatching fallback
-                }
-                throw IllegalStateException("Failed to fetch releases")
-            }
-
-            when {
-                networkResult.status == HttpStatusCode.NotModified -> {
-                    App.instance.dataStore.edit { settings ->
-                        settings[GitHubReleasesLastCheckedAtKey] = now
-                        networkResult.etag?.let { settings[GitHubReleasesEtagKey] = it }
-                    }
-                    val fallback = cachedReleases
-                    if (fallback != null) {
-                        lastCheckTime = now
-                        return@runCatching fallback
-                    }
-                    throw IllegalStateException("Release cache is empty")
-                }
-
-                networkResult.status.value in 200..299 && !networkResult.body.isNullOrBlank() -> {
-                    val networkBody = networkResult.body
-                    val releases = parseReleasesJson(networkBody)
-                    val newFingerprint = getTopReleaseFingerprint(releases)
-                    val hasPayloadChanged = cachedJson != networkBody
-                    val hasTopReleaseChanged = cachedFingerprint != newFingerprint
-
-                    App.instance.dataStore.edit { settings ->
-                        settings[GitHubReleasesLastCheckedAtKey] = now
-                        networkResult.etag?.let { settings[GitHubReleasesEtagKey] = it }
-                        if (hasPayloadChanged || hasTopReleaseChanged || cachedJson.isNullOrBlank()) {
-                            settings[GitHubReleasesJsonKey] = networkBody
-                            settings[GitHubReleasesFingerprintKey] = newFingerprint
-                        }
-                    }
-                    lastCheckTime = now
-                    releases
-                }
-
-                else -> {
-                    val fallback = cachedReleases
-                    if (fallback != null) {
-                        lastCheckTime = now
-                        fallback
-                    } else {
-                        throw IllegalStateException("Failed to fetch releases: HTTP ${networkResult.status.value}")
-                    }
-                }
-            }
-        }
+    ): Result<List<ReleaseInfo>> = Result.success(emptyList())
 }

@@ -69,23 +69,4 @@ fun ReleaseNotesCard() {
     Spacer(modifier = Modifier.height(16.dp))
 }
 
-suspend fun fetchReleaseNotesText(): List<String> {
-    return withContext(Dispatchers.IO) {
-        try {
-            val document =
-                Jsoup.connect("https://github.com/Arturo254/OpenTune/releases/latest").get()
-            val changelogElement = document.selectFirst(".markdown-body")
-            val htmlContent = changelogElement?.html() ?: "No release notes found"
-
-            val textContent = htmlContent
-                .replace(Regex("<br.*?>|</p>"), "\n")
-                .replace(Regex("<.*?>"), "")
-
-            textContent.split("\n")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-        } catch (e: Exception) {
-            listOf("Error loading release notes")
-        }
-    }
-}
+suspend fun fetchReleaseNotesText(): List<String> = emptyList()

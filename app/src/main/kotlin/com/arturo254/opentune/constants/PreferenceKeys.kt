@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
@@ -127,6 +128,37 @@ val PlaylistTagsFilterKey = stringPreferencesKey("playlistTagsFilter")
 val ShowHomeCategoryChipsKey = booleanPreferencesKey("showHomeCategoryChips")
 val ShowTagsInLibraryKey = booleanPreferencesKey("showTagsInLibrary")
 val LiquidGlassNavBarKey = booleanPreferencesKey("liquid_glass_nav_bar")
+val ClassicFlushedNavBarKey = booleanPreferencesKey("classic_flushed_nav_bar")
+val TopBarSearchButtonKey = booleanPreferencesKey("top_bar_search_button")
+val NavBarShowLabelsKey = booleanPreferencesKey("nav_bar_show_labels")
+val ClassicInlineLyricsKey = booleanPreferencesKey("classic_inline_lyrics")
+val PlaylistHeroAnimationKey = booleanPreferencesKey("playlist_hero_animation_enabled")
+val PlaylistHeroFromCardBgKey = booleanPreferencesKey("playlist_hero_from_card_bg")
+val NavBarBackgroundStyleKey = stringPreferencesKey("nav_bar_background_style")
+val NavBarBlurEnabledKey = booleanPreferencesKey("nav_bar_blur_enabled")
+
+enum class NavBarBackgroundStyle {
+    OPAQUE,
+    TRANSLUCENT,
+    LIQUID_GLASS,
+    TRANSPARENT,
+}
+val PlaylistUiCustomLayoutEnabledKey = booleanPreferencesKey("playlist_ui_custom_layout_enabled")
+val PlaylistUiCustomLayoutJsonKey = stringPreferencesKey("playlist_ui_custom_layout_json")
+val PlaylistHeaderArtSingleKey = booleanPreferencesKey("playlist_header_art_single")
+val PlaylistHeaderArtSizeDpKey = floatPreferencesKey("playlist_header_art_size_dp")
+val PlaylistHeaderArtHeightDpKey = floatPreferencesKey("playlist_header_art_height_dp")
+val PlaylistHeaderArtAlignFractionKey = floatPreferencesKey("playlist_header_art_align_fraction")
+val PlaylistHeaderArtTopOffsetDpKey = floatPreferencesKey("playlist_header_art_top_offset_dp")
+val PlaylistHeaderTitleBiasKey = floatPreferencesKey("playlist_header_title_bias")
+val PlaylistHeaderTitleOffsetYDpKey = floatPreferencesKey("playlist_header_title_offset_y_dp")
+val PlaylistHeaderTitleWidthDpKey = floatPreferencesKey("playlist_header_title_width_dp")
+val PlaylistHeaderTitleMaxLinesKey = intPreferencesKey("playlist_header_title_max_lines")
+val PlaylistHeaderTitleMarqueeKey = booleanPreferencesKey("playlist_header_title_marquee")
+val PlaylistHeaderMetaBiasKey = floatPreferencesKey("playlist_header_meta_bias")
+val PlaylistHeaderMetaOffsetYDpKey = floatPreferencesKey("playlist_header_meta_offset_y_dp")
+val PlaylistCardBackgroundEnabledKey = booleanPreferencesKey("playlist_card_bg_enabled")
+val PlaylistCardBackgroundDisabledIdsKey = stringSetPreferencesKey("playlist_card_bg_disabled_ids")
 
 val EqualizerEnabledKey = booleanPreferencesKey("equalizerEnabled")
 val EqualizerBandLevelsMbKey = stringPreferencesKey("equalizerBandLevelsMb")

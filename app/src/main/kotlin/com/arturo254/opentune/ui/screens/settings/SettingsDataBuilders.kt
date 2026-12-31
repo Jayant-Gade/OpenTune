@@ -87,6 +87,9 @@ fun buildSettingsGroups(
     hasUpdate: Boolean,
     context: Context,
     resetSearch: () -> Unit,
+    isOptimizing: Boolean = false,
+    optimizeSummary: String? = null,
+    onOptimizeClick: () -> Unit = {},
 ): List<SettingsGroup> =
     buildList {
         add(
@@ -100,6 +103,17 @@ fun buildSettingsGroups(
                         accentColor = MaterialTheme.colorScheme.primary,
                         keywords = listOf("theme", "palette", "material you", "dynamic color", "font", "ui"),
                         onClick = { resetSearch(); navController.navigate("settings/appearance") },
+                    ),
+                    SettingsItem(
+                        icon = painterResource(R.drawable.bolt),
+                        title = if (isOptimizing) "Optimizing…" else "Optimize",
+                        subtitle = optimizeSummary ?: "Pre-warm covers, palettes & layouts for faster animations",
+                        accentColor = MaterialTheme.colorScheme.tertiary,
+                        keywords = listOf("optimize", "warm up", "cache", "shader", "palette", "lag", "speed", "hero"),
+                        onClick = {
+                            resetSearch()
+                            onOptimizeClick()
+                        },
                     ),
                 ),
             ),

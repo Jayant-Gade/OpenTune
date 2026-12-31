@@ -8,6 +8,7 @@
 
 package com.arturo254.opentune.ui.theme
 
+import android.util.LruCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.palette.graphics.Palette
@@ -21,6 +22,22 @@ import kotlinx.coroutines.withContext
  * to create visually appealing gradients for the music player interface.
  */
 object PlayerColorExtractor {
+
+    private val gradientCache = LruCache<String, List<Color>>(120)
+
+    fun getCachedGradientColors(key: String?): List<Color>? {
+        if (key.isNullOrBlank()) return null
+        return gradientCache.get(key)
+    }
+
+    fun putCachedGradientColors(key: String?, colors: List<Color>) {
+        if (key.isNullOrBlank() || colors.isEmpty()) return
+        gradientCache.put(key, colors)
+    }
+
+    fun clearGradientCache() {
+        gradientCache.evictAll()
+    }
 
     /**
      * Extracts colors from a palette and creates a gradient

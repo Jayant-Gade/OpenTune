@@ -87,7 +87,14 @@ import com.arturo254.opentune.ui.screens.settings.ThemeCreatorScreen
 import com.arturo254.opentune.ui.screens.settings.UpdateScreen
 import com.arturo254.opentune.ui.screens.musicrecognition.MusicRecognitionRoute
 import com.arturo254.opentune.ui.screens.musicrecognition.MusicRecognitionScreen
+import androidx.compose.animation.EnterExitState
+import androidx.compose.runtime.CompositionLocalProvider
+import com.arturo254.opentune.ui.utils.LocalAnimatedVisibilityScope
+import com.arturo254.opentune.ui.utils.LocalIsRouteActive
 import com.arturo254.opentune.ui.screens.settings.AODSettings
+import com.arturo254.opentune.ui.screens.settings.AdvancedCustomizationSettings
+import com.arturo254.opentune.ui.screens.settings.ClassicUiSettings
+import com.arturo254.opentune.ui.screens.settings.CustomizePlaylistUiScreen
 
 import com.arturo254.opentune.ui.utils.ShowMediaInfo
 import com.arturo254.opentune.utils.rememberEnumPreference
@@ -105,7 +112,9 @@ fun NavGraphBuilder.navigationBuilder(
     composable(
         Screens.Library.route,
     ) {
-        LibraryScreen(navController)
+        CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+            LibraryScreen(navController)
+        }
     }
     composable("history") {
         HistoryScreen(navController)
@@ -247,7 +256,13 @@ fun NavGraphBuilder.navigationBuilder(
                 },
             ),
     ) {
-        OnlinePlaylistScreen(navController, scrollBehavior)
+        val isRouteActive = transition.targetState != EnterExitState.PostExit
+        CompositionLocalProvider(
+            LocalAnimatedVisibilityScope provides this,
+            LocalIsRouteActive provides isRouteActive,
+        ) {
+            OnlinePlaylistScreen(navController, scrollBehavior)
+        }
     }
     composable(
         route = "local_playlist/{playlistId}",
@@ -258,7 +273,13 @@ fun NavGraphBuilder.navigationBuilder(
                 },
             ),
     ) {
-        LocalPlaylistScreen(navController, scrollBehavior)
+        val isRouteActive = transition.targetState != EnterExitState.PostExit
+        CompositionLocalProvider(
+            LocalAnimatedVisibilityScope provides this,
+            LocalIsRouteActive provides isRouteActive,
+        ) {
+            LocalPlaylistScreen(navController, scrollBehavior)
+        }
     }
     composable(
         route = "auto_playlist/{playlist}",
@@ -320,6 +341,57 @@ fun NavGraphBuilder.navigationBuilder(
     }
     composable("settings/appearance/theme_creator") {
         ThemeCreatorScreen(navController)
+    }
+    composable(
+        route = "settings/appearance/advanced_customization",
+        enterTransition = {
+            fadeIn(tween(300)) + slideInHorizontally { it / 3 }
+        },
+        exitTransition = {
+            fadeOut(tween(200)) + slideOutHorizontally { -it / 3 }
+        },
+        popEnterTransition = {
+            fadeIn(tween(300)) + slideInHorizontally { -it / 3 }
+        },
+        popExitTransition = {
+            fadeOut(tween(200)) + slideOutHorizontally { it / 3 }
+        },
+    ) {
+        AdvancedCustomizationSettings(navController, scrollBehavior)
+    }
+    composable(
+        route = "settings/appearance/customize_playlist_ui",
+        enterTransition = {
+            fadeIn(tween(300)) + slideInHorizontally { it / 3 }
+        },
+        exitTransition = {
+            fadeOut(tween(200)) + slideOutHorizontally { -it / 3 }
+        },
+        popEnterTransition = {
+            fadeIn(tween(300)) + slideInHorizontally { -it / 3 }
+        },
+        popExitTransition = {
+            fadeOut(tween(200)) + slideOutHorizontally { it / 3 }
+        },
+    ) {
+        CustomizePlaylistUiScreen(navController)
+    }
+    composable(
+        route = "settings/appearance/classic_ui",
+        enterTransition = {
+            fadeIn(tween(300)) + slideInHorizontally { it / 3 }
+        },
+        exitTransition = {
+            fadeOut(tween(200)) + slideOutHorizontally { -it / 3 }
+        },
+        popEnterTransition = {
+            fadeIn(tween(300)) + slideInHorizontally { -it / 3 }
+        },
+        popExitTransition = {
+            fadeOut(tween(200)) + slideOutHorizontally { it / 3 }
+        },
+    ) {
+        ClassicUiSettings(navController, scrollBehavior)
     }
     composable(
         route = "settings/appearance/always_on_display",

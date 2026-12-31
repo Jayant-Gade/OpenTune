@@ -8,6 +8,7 @@ package com.arturo254.opentune.viewmodels
 
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.widget.Toast
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -275,7 +276,15 @@ class BackupRestoreViewModel @Inject constructor(
         }
     }
 
+    fun importFromNewerOpenTune(context: Context, uri: Uri) {
+        restoreInternal(context = context, uri = uri, allowDowngrade = true)
+    }
+
     fun restore(context: Context, uri: Uri) {
+        restoreInternal(context = context, uri = uri, allowDowngrade = true)
+    }
+
+    private fun restoreInternal(context: Context, uri: Uri, allowDowngrade: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             val title = context.getString(R.string.restore_in_progress)
             try {
@@ -310,7 +319,7 @@ class BackupRestoreViewModel @Inject constructor(
                                 name == "${InternalDatabase.DB_NAME}-journal"
                     }
 
-                val totalUnits = 1 + 1 + restoreEntries.size
+                val totalUnits = 1 + 1 + restoreEntries.size + 1
                 val unitSpan = 100f / totalUnits.coerceAtLeast(1)
                 var completedUnits = 0
 
@@ -326,6 +335,13 @@ class BackupRestoreViewModel @Inject constructor(
                 runCatching { database.checkpoint() }
                 runCatching { database.close() }
                 completedUnits++
+
+                // Remove stale DB companion files before extraction in case backup only contains song.db
+                val mainDbFile = context.getDatabasePath(InternalDatabase.DB_NAME)
+                listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                    val sibling = mainDbFile.resolveSibling("${InternalDatabase.DB_NAME}$suffix")
+                    if (sibling.exists()) sibling.delete()
+                }
 
                 context.applicationContext.contentResolver.openInputStream(uri)?.use { stream ->
                     stream.zipInputStream().use { zip ->
@@ -369,6 +385,13 @@ class BackupRestoreViewModel @Inject constructor(
                     }
                 }
 
+                var convertedFromVersion: Int? = null
+                if (allowDowngrade && mainDbFile.exists()) {
+                    emit(context.getString(R.string.restore_step_converting_db), indeterminate = true)
+                    convertedFromVersion = downgradeDatabaseToV27IfNeeded(mainDbFile)
+                }
+                completedUnits++
+
                 emitProgress(
                     title = title,
                     step = context.getString(R.string.restore_step_restarting),
@@ -377,7 +400,19 @@ class BackupRestoreViewModel @Inject constructor(
                 )
 
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, R.string.restore_success, Toast.LENGTH_SHORT).show()
+                    if (convertedFromVersion != null) {
+                        Toast.makeText(
+                            context,
+                            context.getString(
+                                R.string.restore_newer_unsupported_version,
+                                convertedFromVersion,
+                                TARGET_DB_VERSION,
+                            ),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    } else {
+                        Toast.makeText(context, R.string.restore_success, Toast.LENGTH_SHORT).show()
+                    }
                 }
 
                 try { context.filesDir.resolve(PERSISTENT_QUEUE_FILE).delete() } catch (_: Exception) {}
@@ -394,6 +429,119 @@ class BackupRestoreViewModel @Inject constructor(
                 _backupRestoreProgress.value = null
             }
         }
+    }
+
+    /**
+     * Converts a newer OpenTune backup database (master-old schema v28/v29, which adds
+     * `song.localPath`) back to the v27 schema used by OpenTune 3.0.2 so Room opens it cleanly.
+     *
+     * Returns the original database version if conversion was performed, or null if no conversion
+     * was needed.
+     */
+    private fun downgradeDatabaseToV27IfNeeded(dbFile: File): Int? {
+        val db = SQLiteDatabase.openDatabase(
+            dbFile.absolutePath,
+            null,
+            SQLiteDatabase.OPEN_READWRITE,
+        )
+        var originalVersion: Int? = null
+        try {
+            val currentVersion = db.version
+            if (currentVersion <= TARGET_DB_VERSION) return null
+
+            originalVersion = currentVersion
+
+            // Fold any WAL contents into the main database file before altering schema
+            runCatching {
+                db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            }
+            runCatching {
+                db.rawQuery("PRAGMA journal_mode=DELETE", null).use { it.moveToFirst() }
+            }
+
+            val songColumns = LinkedHashSet<String>()
+            db.rawQuery("PRAGMA table_info(`song`)", null).use { cursor ->
+                val nameIdx = cursor.getColumnIndexOrThrow("name")
+                while (cursor.moveToNext()) {
+                    songColumns.add(cursor.getString(nameIdx))
+                }
+            }
+
+            val v27SongColumns = listOf(
+                "id",
+                "title",
+                "duration",
+                "thumbnailUrl",
+                "albumId",
+                "albumName",
+                "explicit",
+                "year",
+                "date",
+                "dateModified",
+                "liked",
+                "likedDate",
+                "totalPlayTime",
+                "inLibrary",
+                "dateDownload",
+                "isLocal",
+            )
+
+            db.execSQL("PRAGMA foreign_keys=OFF")
+            db.beginTransaction()
+            try {
+                if (songColumns.isNotEmpty() && (songColumns.size != v27SongColumns.size || !songColumns.containsAll(v27SongColumns))) {
+                    val commonColumns = v27SongColumns.filter { it in songColumns }
+                    val columnListSql = commonColumns.joinToString(", ") { "`$it`" }
+                    db.execSQL("DROP TABLE IF EXISTS `song_new`")
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS `song_new` (
+                            `id` TEXT NOT NULL,
+                            `title` TEXT NOT NULL,
+                            `duration` INTEGER NOT NULL,
+                            `thumbnailUrl` TEXT,
+                            `albumId` TEXT,
+                            `albumName` TEXT,
+                            `explicit` INTEGER NOT NULL DEFAULT 0,
+                            `year` INTEGER,
+                            `date` INTEGER,
+                            `dateModified` INTEGER,
+                            `liked` INTEGER NOT NULL,
+                            `likedDate` INTEGER,
+                            `totalPlayTime` INTEGER NOT NULL,
+                            `inLibrary` INTEGER,
+                            `dateDownload` INTEGER,
+                            `isLocal` INTEGER NOT NULL DEFAULT 0,
+                            PRIMARY KEY(`id`)
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL("INSERT INTO `song_new` ($columnListSql) SELECT $columnListSql FROM `song`")
+                    db.execSQL("DROP TABLE `song`")
+                    db.execSQL("ALTER TABLE `song_new` RENAME TO `song`")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_albumId` ON `song` (`albumId`)")
+                }
+
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `room_master_table` (`id`, `identity_hash`) VALUES(42, '$TARGET_DB_IDENTITY_HASH')"
+                )
+                db.version = TARGET_DB_VERSION
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+                db.execSQL("PRAGMA foreign_keys=ON")
+            }
+        } finally {
+            db.close()
+        }
+
+        // Remove companion files after journal_mode=DELETE so Room opens a clean single-file DB
+        listOf("-wal", "-shm", "-journal").forEach { suffix ->
+            val sibling = dbFile.resolveSibling("${dbFile.name}$suffix")
+            if (sibling.exists()) sibling.delete()
+        }
+
+        return originalVersion
     }
 
     private suspend fun writeSettingsToXml(context: Context, outputStream: java.io.OutputStream) {
@@ -885,6 +1033,8 @@ class BackupRestoreViewModel @Inject constructor(
     companion object {
         const val SETTINGS_FILENAME = "settings.preferences_pb"
         const val SETTINGS_XML_FILENAME = "settings.xml"
+        private const val TARGET_DB_VERSION = 27
+        private const val TARGET_DB_IDENTITY_HASH = "a710122992e4ef53d01bfebf9c28e06f"
         private const val DEFAULT_BUFFER_SIZE = 8192
     }
 }

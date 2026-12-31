@@ -66,7 +66,9 @@ import com.arturo254.opentune.playback.ExoDownloadService
 import com.arturo254.opentune.playback.queues.ListQueue
 import com.arturo254.opentune.playback.queues.YouTubeQueue
 import com.arturo254.opentune.ui.component.DefaultDialog
+import com.arturo254.opentune.constants.PlaylistCardBackgroundDisabledIdsKey
 import com.arturo254.opentune.ui.component.AssignTagsDialog
+import com.arturo254.opentune.utils.rememberPreference
 import com.arturo254.opentune.ui.component.EditPlaylistDialog
 import com.arturo254.opentune.ui.component.MenuSurfaceSection
 import com.arturo254.opentune.ui.component.NewAction
@@ -518,6 +520,40 @@ fun PlaylistMenu(
                             },
                             modifier = Modifier.clickable {
                                 showAssignTagsDialog = true
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        )
+
+                        val (disabledBgIds, onDisabledBgIdsChange) = rememberPreference(
+                            PlaylistCardBackgroundDisabledIdsKey,
+                            emptySet(),
+                        )
+                        val isBgDisabledForPlaylist = playlist.id in disabledBgIds
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    text = if (isBgDisabledForPlaylist) {
+                                        stringResource(R.string.playlist_card_bg_show)
+                                    } else {
+                                        stringResource(R.string.playlist_card_bg_hide)
+                                    }
+                                )
+                            },
+                            leadingContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        if (isBgDisabledForPlaylist) R.drawable.blur_on else R.drawable.blur_off
+                                    ),
+                                    contentDescription = null,
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                val next = if (isBgDisabledForPlaylist) {
+                                    disabledBgIds - playlist.id
+                                } else {
+                                    disabledBgIds + playlist.id
+                                }
+                                onDisabledBgIdsChange(next)
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         )

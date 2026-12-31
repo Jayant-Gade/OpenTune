@@ -171,6 +171,11 @@ fun BackupAndRestore(
             if (uri != null) viewModel.restore(context, uri)
         }
 
+    val restoreNewerLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) viewModel.importFromNewerOpenTune(context, uri)
+        }
+
     val importPlaylistFromCsv =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
@@ -605,6 +610,23 @@ fun BackupAndRestore(
                 Material3SettingsGroup(
                     title = stringResource(R.string.import_playlist),
                     items = listOf(
+                        Material3SettingsItem(
+                            icon = painterResource(R.drawable.restore),
+                            title = {
+                                Text(
+                                    text = stringResource(R.string.import_newer_opentune),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            },
+                            description = {
+                                Text(
+                                    text = stringResource(R.string.import_newer_opentune_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            onClick = { restoreNewerLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
+                        ),
                         Material3SettingsItem(
                             icon = painterResource(R.drawable.playlist_add),
                             title = {

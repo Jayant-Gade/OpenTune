@@ -25,6 +25,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -70,6 +74,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.core.content.ContextCompat
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
@@ -98,7 +105,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -165,7 +180,13 @@ import com.arturo254.opentune.constants.FloatingToolbarHeight
 import com.arturo254.opentune.constants.FloatingToolbarHorizontalPadding
 import com.arturo254.opentune.constants.HasPressedStarKey
 import com.arturo254.opentune.constants.LaunchCountKey
+import com.arturo254.opentune.constants.ClassicFlushedNavBarKey
 import com.arturo254.opentune.constants.LiquidGlassNavBarKey
+import com.arturo254.opentune.constants.NavBarBackgroundStyle
+import com.arturo254.opentune.constants.NavBarBackgroundStyleKey
+import com.arturo254.opentune.constants.NavBarBlurEnabledKey
+import com.arturo254.opentune.constants.NavBarShowLabelsKey
+import com.arturo254.opentune.constants.TopBarSearchButtonKey
 import com.arturo254.opentune.constants.MiniPlayerBottomSpacing
 import com.arturo254.opentune.constants.MiniPlayerHeight
 import com.arturo254.opentune.constants.MiniPlayerLastAnchorKey
@@ -238,6 +259,7 @@ import com.arturo254.opentune.ui.theme.DefaultThemeColor
 import com.arturo254.opentune.ui.theme.ThemeSeedPalette
 import com.arturo254.opentune.ui.theme.ThemeSeedPaletteCodec
 import com.arturo254.opentune.ui.theme.extractThemeColor
+import com.arturo254.opentune.ui.utils.LocalSharedTransitionScope
 import com.arturo254.opentune.ui.utils.appBarScrollBehavior
 import com.arturo254.opentune.ui.utils.backToMain
 import com.arturo254.opentune.ui.utils.resetHeightOffset
@@ -463,12 +485,7 @@ class MainActivity : ComponentActivity() {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
 
-                if (System.currentTimeMillis() - Updater.lastCheckTime > 1.days.inWholeMilliseconds) {
-                    Updater.getLatestVersionName().onSuccess {
-                        latestVersionName = it
-                    }
-                }
-                UpdateNotificationManager.checkForUpdates(this@MainActivity)
+                UpdateNotificationManager.cancelPeriodicUpdateCheck(this@MainActivity)
             }
 
             // Use remembered instances so the same state object is used everywhere
@@ -477,6 +494,12 @@ class MainActivity : ComponentActivity() {
             // bottom sheet to not appear and overlay interactions to be blocked).
             val bottomSheetPageState = remember { BottomSheetPageState() }
             val (liquidGlassNavBar) = rememberPreference(LiquidGlassNavBarKey, defaultValue = false)
+            val (navBarBgStyle) = rememberEnumPreference(NavBarBackgroundStyleKey, NavBarBackgroundStyle.OPAQUE)
+            val (navBarBlurEnabled) = rememberPreference(NavBarBlurEnabledKey, defaultValue = false)
+            val navHazeState = remember { HazeState() }
+            val (classicFlushedNavBar) = rememberPreference(ClassicFlushedNavBarKey, defaultValue = false)
+            val (topBarSearchButton) = rememberPreference(TopBarSearchButtonKey, defaultValue = false)
+            val (navBarShowLabels) = rememberPreference(NavBarShowLabelsKey, defaultValue = true)
             val menuState = remember { MenuState() }
             val uriHandler = LocalUriHandler.current
             val releaseNotesState = remember { mutableStateOf<String?>(null) }
@@ -671,7 +694,13 @@ class MainActivity : ComponentActivity() {
                     val currentRoute = navBackStackEntry?.destination?.route
                     val isYearInMusicScreen = currentRoute == "year_in_music"
 
-                    val navigationItems = remember { Screens.MainScreens }
+                    val navigationItems = remember(topBarSearchButton) {
+                        if (topBarSearchButton) {
+                            Screens.MainScreens.filter { it != Screens.Search }
+                        } else {
+                            Screens.MainScreens
+                        }
+                    }
                     val (slimNav) = rememberPreference(SlimNavBarKey, defaultValue = false)
                     val (useNewMiniPlayerDesign) = rememberPreference(UseNewMiniPlayerDesignKey, defaultValue = true)
                     val (savedMiniPlayerAnchor, setSavedMiniPlayerAnchor) = rememberPreference(
@@ -765,7 +794,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    val floatingBarsBottomPadding = FloatingToolbarBottomPadding
+                    val floatingBarsBottomPadding = if (classicFlushedNavBar) 0.dp else FloatingToolbarBottomPadding
                     val navVisibleHeight = if (slimNav) SlimFloatingToolbarHeight else FloatingToolbarHeight
 
                     val bottomNavigationBarHeight by animateDpAsState(
@@ -1103,7 +1132,7 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             },
                                             label = {
-                                                if (!slimNav) {
+                                                if (navBarShowLabels && !slimNav) {
                                                     Text(
                                                         text = stringResource(screen.titleId),
                                                         maxLines = 1,
@@ -1159,12 +1188,13 @@ class MainActivity : ComponentActivity() {
                                         val currentScrollBehavior = if (shouldUseFloatingTopBar) searchBarScrollBehavior else topAppBarScrollBehavior
 
                                         Box(
-                                            modifier = Modifier.offset {
-                                                IntOffset(
-                                                    x = 0,
-                                                    y = currentScrollBehavior.state.heightOffset.toInt()
-                                                )
-                                            }
+                                            modifier = Modifier
+                                                .offset {
+                                                    IntOffset(
+                                                        x = 0,
+                                                        y = currentScrollBehavior.state.heightOffset.toInt()
+                                                    )
+                                                }
                                         ) {
                                             // Gradient shadow background
                                             if (shouldShowBlurBackground) {
@@ -1211,6 +1241,14 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 },
                                                 actions = {
+                                                    if (topBarSearchButton) {
+                                                        IconButton(onClick = { onActiveChange(true) }) {
+                                                            Icon(
+                                                                painter = painterResource(R.drawable.search),
+                                                                contentDescription = stringResource(R.string.search)
+                                                            )
+                                                        }
+                                                    }
                                                     IconButton(onClick = { navController.navigate("history") }) {
                                                         Icon(
                                                             painter = painterResource(R.drawable.history),
@@ -1443,13 +1481,21 @@ class MainActivity : ComponentActivity() {
                                         val navSlideDistance =
                                             bottomInset + floatingBarsBottomPadding + navVisibleHeight
 
+                                        val isPlaylistDetailRoute = currentRoute?.startsWith("local_playlist/") == true ||
+                                            currentRoute?.startsWith("online_playlist/") == true
+
                                         Box(
                                             modifier =
                                                 Modifier
                                                     .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth()
                                                     .height(navSlideDistance)
+                                                    .zIndex(if (isPlaylistDetailRoute) -1f else 0f)
+                                                    .alpha(if (isPlaylistDetailRoute) 0f else 1f)
                                                     .offset {
-                                                        if (bottomNavigationBarHeight == 0.dp) {
+                                                        if (isPlaylistDetailRoute) {
+                                                            IntOffset(x = 0, y = 0)
+                                                        } else if (bottomNavigationBarHeight == 0.dp) {
                                                             IntOffset(
                                                                 x = 0,
                                                                 y = navSlideDistance.roundToPx(),
@@ -1471,109 +1517,244 @@ class MainActivity : ComponentActivity() {
                                                         }
                                                     },
                                         ) {
-                                            FloatingNavigationToolbar(
-                                                items = navigationItems,
-                                                pureBlack = pureBlack,
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomCenter)
-                                                    .padding(
-                                                        start = FloatingToolbarHorizontalPadding,
-                                                        end = FloatingToolbarHorizontalPadding,
-                                                        bottom = bottomInset + floatingBarsBottomPadding,
+                                            if (classicFlushedNavBar) {
+                                                val baseBarColor =
+                                                    if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceContainer
+                                                val barContainerColor = when (navBarBgStyle) {
+                                                    NavBarBackgroundStyle.OPAQUE -> baseBarColor
+                                                    NavBarBackgroundStyle.TRANSLUCENT -> baseBarColor.copy(alpha = 0.80f)
+                                                    NavBarBackgroundStyle.LIQUID_GLASS -> baseBarColor.copy(alpha = 0.52f)
+                                                    NavBarBackgroundStyle.TRANSPARENT -> Color.Transparent
+                                                }
+                                                val barContentColor =
+                                                    if (pureBlack) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                val glassHighlight = navBarBgStyle == NavBarBackgroundStyle.LIQUID_GLASS
+
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .fillMaxWidth(),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .matchParentSize()
+                                                            .let {
+                                                                if (navBarBlurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                                    it.hazeEffect(
+                                                                        state = navHazeState,
+                                                                        style = HazeStyle(
+                                                                            backgroundColor = barContainerColor,
+                                                                            tint = HazeTint(barContainerColor),
+                                                                            blurRadius = 20.dp,
+                                                                        ),
+                                                                    )
+                                                                } else {
+                                                                    it.background(
+                                                                        if (glassHighlight) {
+                                                                            Brush.verticalGradient(
+                                                                                colors = listOf(
+                                                                                    Color.White.copy(alpha = if (pureBlack) 0.14f else 0.22f),
+                                                                                    barContainerColor,
+                                                                                    barContainerColor,
+                                                                                )
+                                                                            )
+                                                                        } else {
+                                                                            Brush.verticalGradient(
+                                                                                colors = listOf(barContainerColor, barContainerColor)
+                                                                            )
+                                                                        }
+                                                                    )
+                                                                }
+                                                            },
                                                     )
-                                                    .height(navVisibleHeight),
-                                                onShuffleClick = if (shouldShowHomeShuffleButton) {
-                                                    {
-                                                        val useLocalSource = when {
-                                                            allLocalItems.isNotEmpty() && allYtItems.isNotEmpty() -> Random.nextFloat() < 0.5f
-                                                            allLocalItems.isNotEmpty() -> true
-                                                            else -> false
-                                                        }
-
-                                                        coroutineScope.launch(Dispatchers.Main) {
-                                                            if (useLocalSource) {
-                                                                when (val luckyItem = allLocalItems.random()) {
-                                                                    is Song -> {
-                                                                        playerConnection?.playQueue(
-                                                                            YouTubeQueue.radio(luckyItem.toMediaMetadata())
+                                                    if (glassHighlight) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopCenter)
+                                                                .fillMaxWidth()
+                                                                .height(1.dp)
+                                                                .background(
+                                                                    Brush.horizontalGradient(
+                                                                        colors = listOf(
+                                                                            Color.Transparent,
+                                                                            Color.White.copy(alpha = if (pureBlack) 0.28f else 0.45f),
+                                                                            Color.Transparent,
                                                                         )
-                                                                    }
-
-                                                                    is Album -> {
-                                                                        val albumWithSongs = withContext(Dispatchers.IO) {
-                                                                            database.albumWithSongs(luckyItem.id).first()
-                                                                        }
-
-                                                                        albumWithSongs?.let {
-                                                                            playerConnection?.playQueue(LocalAlbumRadio(it))
-                                                                        }
-                                                                    }
-
-                                                                    is Artist -> Unit
-                                                                    is Playlist -> Unit
-                                                                }
-                                                            } else {
-                                                                when (val luckyItem = allYtItems.random()) {
-                                                                    is SongItem -> {
-                                                                        playerConnection?.playQueue(
-                                                                            YouTubeQueue.radio(luckyItem.toMediaMetadata())
-                                                                        )
-                                                                    }
-
-                                                                    is AlbumItem -> {
-                                                                        playerConnection?.playQueue(
-                                                                            YouTubeAlbumRadio(luckyItem.playlistId)
-                                                                        )
-                                                                    }
-
-                                                                    is ArtistItem -> {
-                                                                        luckyItem.radioEndpoint?.let {
-                                                                            playerConnection?.playQueue(YouTubeQueue(it))
-                                                                        }
-                                                                    }
-
-                                                                    is PlaylistItem -> {
-                                                                        luckyItem.playEndpoint?.let {
-                                                                            playerConnection?.playQueue(YouTubeQueue(it))
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                } else null,
-                                                shuffleIconRes = if (shouldShowHomeShuffleButton) R.drawable.shuffle else null,
-                                                shuffleContentDescription = if (shouldShowHomeShuffleButton) stringResource(R.string.shuffle) else "",
-                                                onMusicRecognitionClick = if (shouldShowHomeShuffleButton) {
-                                                    { navController.navigate(MusicRecognitionRoute) }
-                                                } else null,
-                                                musicRecognitionContentDescription = if (shouldShowHomeShuffleButton) stringResource(R.string.music_recognition) else "",
-                                                isSelected = { screen ->
-                                                    navBackStackEntry?.destination?.hierarchy?.any { it.route == screen.route } ==
-                                                            true
-                                                },
-                                                onItemClick = { screen, isSelected ->
-                                                    if (screen.route == Screens.Search.route) {
-                                                        onActiveChange(true)
-                                                    } else if (isSelected) {
-                                                        navController.currentBackStackEntry?.savedStateHandle?.set(
-                                                            "scrollToTop",
-                                                            true
+                                                                    )
+                                                                )
                                                         )
-                                                        coroutineScope.launch {
-                                                            searchBarScrollBehavior.state.resetHeightOffset()
-                                                        }
-                                                    } else {
-                                                        navController.navigate(screen.route) {
-                                                            popUpTo(navController.graph.startDestinationId) {
-                                                                saveState = true
-                                                            }
-                                                            launchSingleTop = true
-                                                            restoreState = true
-                                                        }
                                                     }
-                                                },
-                                            )
+                                                    NavigationBar(
+                                                        containerColor = Color.Transparent,
+                                                        contentColor = barContentColor,
+                                                        tonalElevation = 0.dp,
+                                                        windowInsets = WindowInsets(0),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(bottom = bottomInset)
+                                                            .height(navVisibleHeight),
+                                                    ) {
+                                                    navigationItems.fastForEach { screen ->
+                                                        val isSelected =
+                                                            navBackStackEntry?.destination?.hierarchy?.any { it.route == screen.route } == true
+
+                                                        NavigationBarItem(
+                                                            selected = isSelected,
+                                                            icon = {
+                                                                Icon(
+                                                                    painter = painterResource(
+                                                                        id = if (isSelected) screen.iconIdActive else screen.iconIdInactive
+                                                                    ),
+                                                                    contentDescription = stringResource(screen.titleId),
+                                                                )
+                                                            },
+                                                            label = if (navBarShowLabels && !slimNav) {
+                                                                {
+                                                                    Text(
+                                                                        text = stringResource(screen.titleId),
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                    )
+                                                                }
+                                                            } else null,
+                                                            colors = NavigationBarItemDefaults.colors(
+                                                                selectedIconColor = if (pureBlack) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                selectedTextColor = if (pureBlack) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                                indicatorColor = if (pureBlack) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.secondaryContainer,
+                                                                unselectedIconColor = if (pureBlack) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                unselectedTextColor = if (pureBlack) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            ),
+                                                            onClick = {
+                                                                if (screen.route == Screens.Search.route) {
+                                                                    onActiveChange(true)
+                                                                } else if (isSelected) {
+                                                                    navController.currentBackStackEntry?.savedStateHandle?.set(
+                                                                        "scrollToTop",
+                                                                        true
+                                                                    )
+                                                                    coroutineScope.launch {
+                                                                        searchBarScrollBehavior.state.resetHeightOffset()
+                                                                    }
+                                                                } else {
+                                                                    navController.navigate(screen.route) {
+                                                                        popUpTo(navController.graph.startDestinationId) {
+                                                                            saveState = true
+                                                                        }
+                                                                        launchSingleTop = true
+                                                                        restoreState = true
+                                                                    }
+                                                                }
+                                                            },
+                                                        )
+                                                    }
+                                                }
+                                                }
+                                            } else {
+                                                FloatingNavigationToolbar(
+                                                    items = navigationItems,
+                                                    pureBlack = pureBlack,
+                                                    liquidGlass = liquidGlassNavBar || navBarBgStyle == NavBarBackgroundStyle.LIQUID_GLASS,
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .padding(
+                                                            start = FloatingToolbarHorizontalPadding,
+                                                            end = FloatingToolbarHorizontalPadding,
+                                                            bottom = bottomInset + floatingBarsBottomPadding,
+                                                        )
+                                                        .height(navVisibleHeight),
+                                                    onShuffleClick = if (shouldShowHomeShuffleButton) {
+                                                        {
+                                                            val useLocalSource = when {
+                                                                allLocalItems.isNotEmpty() && allYtItems.isNotEmpty() -> Random.nextFloat() < 0.5f
+                                                                allLocalItems.isNotEmpty() -> true
+                                                                else -> false
+                                                            }
+
+                                                            coroutineScope.launch(Dispatchers.Main) {
+                                                                if (useLocalSource) {
+                                                                    when (val luckyItem = allLocalItems.random()) {
+                                                                        is Song -> {
+                                                                            playerConnection?.playQueue(
+                                                                                YouTubeQueue.radio(luckyItem.toMediaMetadata())
+                                                                            )
+                                                                        }
+
+                                                                        is Album -> {
+                                                                            val albumWithSongs = withContext(Dispatchers.IO) {
+                                                                                database.albumWithSongs(luckyItem.id).first()
+                                                                            }
+
+                                                                            albumWithSongs?.let {
+                                                                                playerConnection?.playQueue(LocalAlbumRadio(it))
+                                                                            }
+                                                                        }
+
+                                                                        is Artist -> Unit
+                                                                        is Playlist -> Unit
+                                                                    }
+                                                                } else {
+                                                                    when (val luckyItem = allYtItems.random()) {
+                                                                        is SongItem -> {
+                                                                            playerConnection?.playQueue(
+                                                                                YouTubeQueue.radio(luckyItem.toMediaMetadata())
+                                                                            )
+                                                                        }
+
+                                                                        is AlbumItem -> {
+                                                                            playerConnection?.playQueue(
+                                                                                YouTubeAlbumRadio(luckyItem.playlistId)
+                                                                            )
+                                                                        }
+
+                                                                        is ArtistItem -> {
+                                                                            luckyItem.radioEndpoint?.let {
+                                                                                playerConnection?.playQueue(YouTubeQueue(it))
+                                                                            }
+                                                                        }
+
+                                                                        is PlaylistItem -> {
+                                                                            luckyItem.playEndpoint?.let {
+                                                                                playerConnection?.playQueue(YouTubeQueue(it))
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    } else null,
+                                                    shuffleIconRes = if (shouldShowHomeShuffleButton) R.drawable.shuffle else null,
+                                                    shuffleContentDescription = if (shouldShowHomeShuffleButton) stringResource(R.string.shuffle) else "",
+                                                    onMusicRecognitionClick = if (shouldShowHomeShuffleButton) {
+                                                        { navController.navigate(MusicRecognitionRoute) }
+                                                    } else null,
+                                                    musicRecognitionContentDescription = if (shouldShowHomeShuffleButton) stringResource(R.string.music_recognition) else "",
+                                                    isSelected = { screen ->
+                                                        navBackStackEntry?.destination?.hierarchy?.any { it.route == screen.route } ==
+                                                                true
+                                                    },
+                                                    onItemClick = { screen, isSelected ->
+                                                        if (screen.route == Screens.Search.route) {
+                                                            onActiveChange(true)
+                                                        } else if (isSelected) {
+                                                            navController.currentBackStackEntry?.savedStateHandle?.set(
+                                                                "scrollToTop",
+                                                                true
+                                                            )
+                                                            coroutineScope.launch {
+                                                                searchBarScrollBehavior.state.resetHeightOffset()
+                                                            }
+                                                        } else {
+                                                            navController.navigate(screen.route) {
+                                                                popUpTo(navController.graph.startDestinationId) {
+                                                                    saveState = true
+                                                                }
+                                                                launchSingleTop = true
+                                                                restoreState = true
+                                                            }
+                                                        }
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 },
@@ -1605,6 +1786,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
+                                @OptIn(ExperimentalSharedTransitionApi::class)
+                                SharedTransitionLayout {
+                                    CompositionLocalProvider(LocalSharedTransitionScope provides this) {
                                 NavHost(
                                     navController = navController,
                                     startDestination = when (tabOpenedFromShortcut ?: defaultOpenTab) {
@@ -1613,34 +1797,66 @@ class MainActivity : ComponentActivity() {
                                         else -> Screens.Home
                                     }.route,
                                     enterTransition = {
-                                        if (initialState.destination.route in topLevelScreens && targetState.destination.route in topLevelScreens) {
+                                        val isPlaylistDetail = targetState.destination.route?.startsWith("local_playlist/") == true ||
+                                            targetState.destination.route?.startsWith("online_playlist/") == true
+                                        val fromLibrary = initialState.destination.route == Screens.Library.route
+                                        if (fromLibrary && isPlaylistDetail) {
+                                            // Keep route alive for full hero flight; non-hero content handles late fade-in
+                                            fadeIn(
+                                                animationSpec = tween(com.arturo254.opentune.ui.utils.HERO_ENTER_DURATION_MS),
+                                                initialAlpha = 0.99f,
+                                            )
+                                        } else if (initialState.destination.route in topLevelScreens && targetState.destination.route in topLevelScreens) {
                                             fadeIn(tween(250))
                                         } else {
                                             fadeIn(tween(250)) + slideInHorizontally { it / 2 }
                                         }
                                     },
                                     exitTransition = {
-                                        if (initialState.destination.route in topLevelScreens && targetState.destination.route in topLevelScreens) {
+                                        val isPlaylistDetail = targetState.destination.route?.startsWith("local_playlist/") == true ||
+                                            targetState.destination.route?.startsWith("online_playlist/") == true
+                                        val fromLibrary = initialState.destination.route == Screens.Library.route
+                                        if (fromLibrary && isPlaylistDetail) {
+                                            // Keep Library stationary underneath so hero art flies cleanly
+                                            ExitTransition.None
+                                        } else if (initialState.destination.route in topLevelScreens && targetState.destination.route in topLevelScreens) {
                                             fadeOut(tween(200))
                                         } else {
                                             fadeOut(tween(200)) + slideOutHorizontally { -it / 2 }
                                         }
                                     },
                                     popEnterTransition = {
-                                        if ((initialState.destination.route in topLevelScreens || initialState.destination.route?.startsWith("search/") == true) && targetState.destination.route in topLevelScreens) {
+                                        val fromPlaylistDetail = initialState.destination.route?.startsWith("local_playlist/") == true ||
+                                            initialState.destination.route?.startsWith("online_playlist/") == true
+                                        val toLibrary = targetState.destination.route == Screens.Library.route
+                                        if (fromPlaylistDetail && toLibrary) {
+                                            // Keep Library completely stationary on back so hero art lands accurately
+                                            EnterTransition.None
+                                        } else if ((initialState.destination.route in topLevelScreens || initialState.destination.route?.startsWith("search/") == true) && targetState.destination.route in topLevelScreens) {
                                             fadeIn(tween(250))
                                         } else {
                                             fadeIn(tween(250)) + slideInHorizontally { -it / 2 }
                                         }
                                     },
                                     popExitTransition = {
-                                        if ((initialState.destination.route in topLevelScreens || initialState.destination.route?.startsWith("search/") == true) && targetState.destination.route in topLevelScreens) {
+                                        val fromPlaylistDetail = initialState.destination.route?.startsWith("local_playlist/") == true ||
+                                            initialState.destination.route?.startsWith("online_playlist/") == true
+                                        val toLibrary = targetState.destination.route == Screens.Library.route
+                                        if (fromPlaylistDetail && toLibrary) {
+                                            // Keep route mounted for full hero return; non-hero content fades out early
+                                            fadeOut(
+                                                animationSpec = tween(com.arturo254.opentune.ui.utils.HERO_EXIT_DURATION_MS),
+                                                targetAlpha = 0.99f,
+                                            )
+                                        } else if ((initialState.destination.route in topLevelScreens || initialState.destination.route?.startsWith("search/") == true) && targetState.destination.route in topLevelScreens) {
                                             fadeOut(tween(200))
                                         } else {
                                             fadeOut(tween(200)) + slideOutHorizontally { it / 2 }
                                         }
                                     },
-                                    modifier = Modifier.nestedScroll(
+                                    modifier = Modifier
+                                        .let { if (navBarBlurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.hazeSource(state = navHazeState) else it }
+                                        .nestedScroll(
                                         if (navigationItems.fastAny { it.route == navBackStackEntry?.destination?.route } ||
                                             navBackStackEntry?.destination?.route?.startsWith("search/") == true
                                         ) {
@@ -1655,6 +1871,8 @@ class MainActivity : ComponentActivity() {
                                         topAppBarScrollBehavior,
                                         latestVersionName
                                     )
+                                }
+                                    }
                                 }
                             }
                         }

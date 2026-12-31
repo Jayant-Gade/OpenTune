@@ -51,7 +51,13 @@ import com.arturo254.opentune.R
 import com.arturo254.opentune.ui.component.IconButton
 import com.arturo254.opentune.ui.component.TopSearch
 import com.arturo254.opentune.ui.utils.backToMain
+import android.widget.Toast
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.toArgb
+import com.arturo254.opentune.LocalDatabase
+import com.arturo254.opentune.utils.AppOptimizer
 import com.arturo254.opentune.utils.Updater
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,6 +67,11 @@ fun SettingsScreen(
     latestVersionName: String,
 ) {
     val context = LocalContext.current
+    val database = LocalDatabase.current
+    val coroutineScope = rememberCoroutineScope()
+    val fallbackColor = MaterialTheme.colorScheme.surface.toArgb()
+    var isOptimizing by remember { mutableStateOf(false) }
+    var lastOptimizeSummary by remember { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
     val isAndroid12OrLater = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val listState = rememberLazyListState()
@@ -118,9 +129,38 @@ fun SettingsScreen(
         focusManager.clearFocus()
     }
 
+    val onOptimizeClick: () -> Unit = {
+        if (!isOptimizing) {
+            isOptimizing = true
+            Toast.makeText(context, "Optimizing covers & palettes…", Toast.LENGTH_SHORT).show()
+            coroutineScope.launch {
+                val result = runCatching {
+                    AppOptimizer.warmUpLibrary(context, database, fallbackColor)
+                }.getOrNull()
+                isOptimizing = false
+                if (result != null) {
+                    val summary = "Warmed ${result.warmedThumbnails} covers & ${result.warmedPalettes} palettes (${result.elapsedMs}ms)"
+                    lastOptimizeSummary = summary
+                    Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(context, "Optimization failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     val quickActions = buildQuickActions(navController, resetSearch)
     val integrationActions = buildIntegrationActions(navController, resetSearch)
-    val settingsGroups = buildSettingsGroups(navController, isAndroid12OrLater, hasUpdate, context, resetSearch)
+    val settingsGroups = buildSettingsGroups(
+        navController = navController,
+        isAndroid12OrLater = isAndroid12OrLater,
+        hasUpdate = hasUpdate,
+        context = context,
+        resetSearch = resetSearch,
+        isOptimizing = isOptimizing,
+        optimizeSummary = lastOptimizeSummary,
+        onOptimizeClick = onOptimizeClick,
+    )
     val internalItems = buildInternalItems(navController, resetSearch)
 
     val queryText = query.text.trim()

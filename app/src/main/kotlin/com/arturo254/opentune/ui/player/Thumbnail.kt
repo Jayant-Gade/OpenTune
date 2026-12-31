@@ -12,11 +12,15 @@ package com.arturo254.opentune.ui.player
 
 import android.annotation.SuppressLint
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
@@ -50,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +65,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
@@ -88,7 +94,11 @@ import com.arturo254.opentune.constants.OpenTuneCanvasKey
 import com.arturo254.opentune.constants.MaxCanvasCacheSizeKey
 import com.arturo254.opentune.constants.ThumbnailCornerRadiusKey
 import com.arturo254.opentune.constants.CropThumbnailToSquareKey
+import com.arturo254.opentune.constants.ClassicInlineLyricsKey
 import com.arturo254.opentune.constants.HidePlayerThumbnailKey
+import com.arturo254.opentune.constants.UseLyricsV2Key
+import com.arturo254.opentune.ui.component.Lyrics
+import com.arturo254.opentune.ui.component.LyricsV2
 import com.arturo254.opentune.extensions.metadata
 import com.arturo254.opentune.extensions.toMediaItem
 import com.arturo254.opentune.ui.utils.highRes
@@ -267,6 +277,18 @@ fun Thumbnail(
     val view = LocalView.current
 
     val hidePlayerThumbnail by rememberPreference(HidePlayerThumbnailKey, false)
+    val classicInlineLyrics by rememberPreference(ClassicInlineLyricsKey, true)
+    val useLyricsV2 by rememberPreference(UseLyricsV2Key, false)
+    var showInlineLyrics by rememberSaveable { mutableStateOf(false) }
+    val flipRotation by animateFloatAsState(
+        targetValue = if (showInlineLyrics) 180f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "albumArtLyricsFlip",
+    )
+    val cameraDistancePx = 12f * LocalDensity.current.density
     val archiveTuneCanvasEnabled by rememberPreference(OpenTuneCanvasKey, false)
     val playerDesignStyle by rememberEnumPreference(
         key = PlayerDesignStyleKey,
@@ -492,12 +514,22 @@ fun Thumbnail(
                 ) {
                     val horizontalLazyGridItemWidth = maxWidth * horizontalLazyGridItemWidthFactor
                     val containerMaxWidth = maxWidth
+                    val artworkBoxSize = containerMaxWidth - (PlayerHorizontalPadding * 2)
 
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                rotationY = flipRotation
+                                cameraDistance = cameraDistancePx
+                                alpha = if (flipRotation <= 90f) 1f else 0f
+                            },
+                    ) {
                     LazyHorizontalGrid(
                         state = thumbnailLazyGridState,
                         rows = GridCells.Fixed(1),
                         flingBehavior = rememberSnapFlingBehavior(thumbnailSnapLayoutInfoProvider),
-                        userScrollEnabled = swipeThumbnail && isPlayerExpanded, // Only allow swipe when player is expanded
+                        userScrollEnabled = swipeThumbnail && isPlayerExpanded && !showInlineLyrics, // Only allow swipe when player is expanded
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(
@@ -585,6 +617,11 @@ fun Thumbnail(
                                     .padding(horizontal = PlayerHorizontalPadding)
                                     .pointerInput(Unit) {
                                         detectTapGestures(
+                                            onTap = {
+                                                if (isPlayerExpanded && classicInlineLyrics) {
+                                                    showInlineLyrics = !showInlineLyrics
+                                                }
+                                            },
                                             onDoubleTap = { offset ->
                                                 val currentPosition = playerConnection.player.currentPosition
                                                 val duration = playerConnection.player.duration
@@ -686,6 +723,30 @@ fun Thumbnail(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                    }
+
+                    // Back face: classic inline lyrics directly in place of album art (no extra UI chrome)
+                    if (classicInlineLyrics && flipRotation > 90f) {
+                        Box(
+                            modifier = Modifier
+                                .size(artworkBoxSize)
+                                .graphicsLayer {
+                                    rotationY = flipRotation - 180f
+                                    cameraDistance = cameraDistancePx
+                                }
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onTap = { showInlineLyrics = false },
+                                    )
+                                },
+                        ) {
+                            if (useLyricsV2) {
+                                LyricsV2(sliderPositionProvider = sliderPositionProvider)
+                            } else {
+                                Lyrics(sliderPositionProvider = sliderPositionProvider)
                             }
                         }
                     }

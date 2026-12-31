@@ -41,7 +41,18 @@ class CoilBitmapLoader(
                     throw IllegalArgumentException("Empty image data")
                 }
 
-                BitmapFactory.decodeByteArray(data, 0, data.size)?.also { bitmap ->
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+                var sampleSize = 1
+                val maxDim = 512
+                while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeByteArray(data, 0, data.size, decodeOpts)?.also { bitmap ->
                     return@future bitmap
                 }
 
@@ -91,7 +102,11 @@ class CoilBitmapLoader(
                                     return@future createBitmap(64, 64)
                                 }
 
-                                return@future scaled.copy(Bitmap.Config.ARGB_8888, false)
+                                return@future if (scaled.config != Bitmap.Config.ARGB_8888 || scaled.isMutable) {
+                                    scaled.copy(Bitmap.Config.ARGB_8888, false)
+                                } else {
+                                    scaled
+                                }
                             } catch (e: Exception) {
                                 reportException(e)
                             }
